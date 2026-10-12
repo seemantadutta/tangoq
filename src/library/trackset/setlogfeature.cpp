@@ -5,6 +5,7 @@
 #include <QSqlTableModel>
 
 #include "control/controlobject.h"
+#include "library/autodj/playedtandas.h"
 #include "library/library.h"
 #include "library/library_prefs.h"
 #include "library/playlisttablemodel.h"
@@ -473,6 +474,13 @@ void SetlogFeature::slotJoinWithPrevious() {
              << clickedPlaylistId
              << " previous:" << previousPlaylistId;
     if (m_playlistDao.copyPlaylistTracks(clickedPlaylistId, previousPlaylistId)) {
+        // TangoQ: move the plays and played tandas along before the joined
+        // session is deleted, and join a tanda the two sessions split. A
+        // failure is logged; the repair at the next startup finishes it.
+        playedtandas::moveSession(
+                m_pLibrary->trackCollectionManager()->internalCollection()->database(),
+                clickedPlaylistId,
+                previousPlaylistId);
         m_playlistDao.deletePlaylist(clickedPlaylistId);
     }
 }
