@@ -482,6 +482,11 @@ TrackModel::Capabilities PlaylistTableModel::getCapabilities() const {
         // Disallow reordering and hiding tracks, as well as adding tracks via
         // drag'n'drop for history playlists
         caps &= ~(Capability::ReceiveDrops | Capability::Reorder | Capability::Hide);
+        // TangoQ: History is the record of what was played, so tracks cannot
+        // be removed from it either. A session can still be renamed, joined
+        // or deleted as a whole. Cleaning up a night for a gig happens when
+        // it is promoted, not here.
+        caps.setFlag(Capability::RemovePlaylist, false);
     }
     bool locked = m_pTrackCollectionManager->internalCollection()->getPlaylistDAO().isPlaylistLocked(m_iPlaylistId);
     if (locked) {
