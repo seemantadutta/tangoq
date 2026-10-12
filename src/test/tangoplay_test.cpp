@@ -214,6 +214,59 @@ TEST_F(TangoPlayTest, EachPlayJoinsItsPlayedTanda) {
                             .arg(gig)));
 }
 
+TEST_F(TangoPlayTest, DeletingSessionsTakesTheirPlaysAlong) {
+    // Session ids are reused, so plays left behind by a deleted session
+    // would show up in the next one.
+    TangoPlay play;
+    play.track = m_pFirst;
+    play.tandaId = QUuid::createUuid();
+    play.tandaType = static_cast<int>(TandaType::Tango);
+    const int first = newSession(QDateTime(QDate(2026, 10, 1), QTime(21, 0)));
+    const int second = newSession(QDateTime(QDate(2026, 10, 2), QTime(21, 0)));
+    const int third = newSession(QDateTime(QDate(2026, 10, 3), QTime(21, 0)));
+    logPlay(first, play);
+    logPlay(second, play);
+    logPlay(third, play);
+    auto count = [this](const QString& sql) {
+        QSqlQuery query(database());
+        return query.exec(sql) && query.next() ? query.value(0).toInt() : -1;
+    };
+    ASSERT_EQ(3, count(QStringLiteral("SELECT COUNT(*) FROM tangoq_played_tanda")));
+
+    playlistDao().deletePlaylist(first);
+    EXPECT_EQ(2, count(QStringLiteral("SELECT COUNT(*) FROM tangoq_play")));
+    EXPECT_EQ(2, count(QStringLiteral("SELECT COUNT(*) FROM tangoq_played_tanda")));
+
+    // Several at once, as "Delete all" on a year does.
+    EXPECT_TRUE(playlistDao().deletePlaylists(
+            {QString::number(second), QString::number(third)}));
+    EXPECT_EQ(0, count(QStringLiteral("SELECT COUNT(*) FROM tangoq_play")));
+    EXPECT_EQ(0, count(QStringLiteral("SELECT COUNT(*) FROM tangoq_played_tanda")));
+}
+
+TEST_F(TangoPlayTest, PurgingATrackTakesItsPlaysAlong) {
+    const int session = newSession(QDateTime(QDate(2026, 10, 1), QTime(21, 0)));
+    TangoPlay first;
+    first.track = m_pFirst;
+    first.tandaId = QUuid::createUuid();
+    first.tandaType = static_cast<int>(TandaType::Tango);
+    logPlay(session, first);
+    TangoPlay second;
+    second.track = m_pSecond;
+    second.role = TangoPlayRole::Cortina;
+    logPlay(session, second);
+
+    playlistDao().removeTracksFromPlaylists({m_pFirst->getId()}, /*purged*/ true);
+
+    QSqlQuery query(database());
+    ASSERT_TRUE(query.exec(QStringLiteral(
+            "SELECT COUNT(*), (SELECT COUNT(*) FROM tangoq_played_tanda) "
+            "FROM tangoq_play")));
+    ASSERT_TRUE(query.next());
+    EXPECT_EQ(1, query.value(0).toInt()); // the cortina
+    EXPECT_EQ(0, query.value(1).toInt());
+}
+
 TEST_F(TangoPlayTest, JoiningSessionsKeepsTheirPlays) {
     // "Join with previous" copies the rows to the older session, at new
     // positions. Each play must still find its row.

@@ -4,6 +4,7 @@
 #include <QtDebug>
 
 #include "library/autodj/autodjprocessor.h"
+#include "library/autodj/playedtandas.h"
 #include "library/dao/trackschema.h"
 #include "library/queryutil.h"
 #include "moc_playlistdao.cpp"
@@ -227,6 +228,11 @@ void PlaylistDAO::deletePlaylist(const int playlistId) {
         return;
     }
 
+    // TangoQ: its plays, played tandas and tandas go with it. Ids are reused,
+    // so they would otherwise appear in the next playlist. A failure is
+    // logged; the repair at the next startup removes what is left.
+    playedtandas::removePlaylists(m_database, {QString::number(playlistId)});
+
     transaction.commit();
     //TODO: Crap, we need to shuffle the positions of all the playlists?
 
@@ -283,6 +289,9 @@ bool PlaylistDAO::deletePlaylists(const QStringList& idStringList) {
     if (!deletePlaylists.execPrepared()) {
         return false;
     }
+
+    // TangoQ: see deletePlaylist().
+    playedtandas::removePlaylists(m_database, idStringList);
 
     emit deleted(kInvalidPlaylistId);
     if (!playedTrackIds.isEmpty()) {
@@ -1066,6 +1075,15 @@ void PlaylistDAO::removeTracksFromPlaylists(const QList<TrackId>& trackIds, bool
                 playlistIds.insert(playlistId);
             }
         }
+    }
+    if (purged) {
+        // TangoQ: the History rows of purged tracks are gone, so are their
+        // plays, and any played tanda left empty.
+        QVariantList purgedTrackIds;
+        for (const auto& trackId : trackIds) {
+            purgedTrackIds.append(trackId.toVariant());
+        }
+        playedtandas::removeTrackPlays(m_database, purgedTrackIds);
     }
     transaction.commit();
 

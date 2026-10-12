@@ -238,6 +238,123 @@ int removeEmptyTandas(const QSqlDatabase& database) {
     return query.numRowsAffected();
 }
 
+bool removePlaylists(const QSqlDatabase& database, const QStringList& playlistIds) {
+    if (playlistIds.isEmpty()) {
+        return true;
+    }
+    // The ids are integers read from the database, so they can be joined
+    // into the statement as PlaylistDAO does.
+    const QString ids = playlistIds.join(QChar(','));
+    const QStringList statements = {
+            QStringLiteral("DELETE FROM tangoq_play WHERE playlist_id IN (%1)"),
+            QStringLiteral("DELETE FROM tangoq_played_tanda WHERE playlist_id IN (%1)"),
+            QStringLiteral(
+                    "DELETE FROM tangoq_list_tanda_track WHERE tanda_id IN ("
+                    "SELECT id FROM tangoq_list_tanda WHERE playlist_id IN (%1))"),
+            QStringLiteral("DELETE FROM tangoq_list_tanda WHERE playlist_id IN (%1)"),
+    };
+    for (const QString& statement : statements) {
+        QSqlQuery query(database);
+        query.prepare(statement.arg(ids));
+        if (!exec(query, "forgetting deleted playlists")) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool moveSession(const QSqlDatabase& database, int fromPlaylistId, int toPlaylistId) {
+    for (const QString& table :
+            {QStringLiteral("tangoq_play"), QStringLiteral("tangoq_played_tanda")}) {
+        QSqlQuery query(database);
+        query.prepare(QStringLiteral(
+                "UPDATE %1 SET playlist_id = :to WHERE playlist_id = :from")
+                        .arg(table));
+        query.bindValue(QStringLiteral(":to"), toPlaylistId);
+        query.bindValue(QStringLiteral(":from"), fromPlaylistId);
+        if (!exec(query, "moving a joined session")) {
+            return false;
+        }
+    }
+    return mergeSplitTandas(database, toPlaylistId) >= 0;
+}
+
+int mergeSplitTandas(const QSqlDatabase& database, int playlistId) {
+    QSqlQuery select(database);
+    select.prepare(QStringLiteral(
+            "SELECT id, tanda_id, tanda_type, tanda_name, played_tanda_id "
+            "FROM tangoq_play WHERE playlist_id = :playlist_id "
+            "AND tanda_id IS NOT NULL ORDER BY played_at, id"));
+    select.bindValue(QStringLiteral(":playlist_id"), playlistId);
+    if (!exec(select, "reading the plays of a session")) {
+        return -1;
+    }
+    struct Play {
+        qint64 id;
+        QString queueTandaId;
+        QVariant type;
+        QVariant name;
+        qint64 playedTandaId; // 0 if unlinked
+    };
+    QVector<Play> plays;
+    while (select.next()) {
+        plays.append({select.value(0).toLongLong(),
+                select.value(1).toString(),
+                select.value(2),
+                select.value(3),
+                select.value(4).isNull() ? 0 : select.value(4).toLongLong()});
+    }
+    int moved = 0;
+    qint64 currentTandaId = 0;
+    QString currentQueueTandaId;
+    for (const Play& play : std::as_const(plays)) {
+        if (play.playedTandaId == 0) {
+            // Unlinked: linkPlays() places it. It does not interrupt a run.
+            continue;
+        }
+        if (currentTandaId == 0 || play.queueTandaId != currentQueueTandaId ||
+                play.playedTandaId == currentTandaId) {
+            currentTandaId = play.playedTandaId;
+            currentQueueTandaId = play.queueTandaId;
+            continue;
+        }
+        QSqlQuery link(database);
+        link.prepare(QStringLiteral(
+                "UPDATE tangoq_play SET played_tanda_id = :tanda WHERE id = :id"));
+        link.bindValue(QStringLiteral(":tanda"), currentTandaId);
+        link.bindValue(QStringLiteral(":id"), play.id);
+        QSqlQuery update(database);
+        update.prepare(QStringLiteral(
+                "UPDATE tangoq_played_tanda SET type = :type, name = :name "
+                "WHERE id = :id"));
+        update.bindValue(QStringLiteral(":type"),
+                play.type.isNull() ? QVariant(0) : play.type);
+        update.bindValue(QStringLiteral(":name"), play.name);
+        update.bindValue(QStringLiteral(":id"), currentTandaId);
+        if (!exec(link, "joining a split tanda") ||
+                !exec(update, "updating a joined tanda")) {
+            return -1;
+        }
+        ++moved;
+    }
+    if (moved > 0 && removeEmptyTandas(database) < 0) {
+        return -1;
+    }
+    return moved;
+}
+
+bool removeTrackPlays(const QSqlDatabase& database, const QVariantList& trackIds) {
+    for (const QVariant& trackId : trackIds) {
+        QSqlQuery query(database);
+        query.prepare(QStringLiteral("DELETE FROM tangoq_play WHERE track_id = :track_id"));
+        query.bindValue(QStringLiteral(":track_id"), trackId);
+        if (!exec(query, "forgetting the plays of a purged track")) {
+            return false;
+        }
+    }
+    return removeEmptyTandas(database) >= 0;
+}
+
 RepairResult repair(const QSqlDatabase& database) {
     RepairResult result;
     if (!relinkPlays(database, &result) || !unlinkForeignPlays(database)) {

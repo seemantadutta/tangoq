@@ -301,6 +301,94 @@ TEST_F(PlayedTandasTest, RepairOnAConsistentDatabaseChangesNothing) {
     EXPECT_FALSE(playedtandas::repair(db()).changed());
 }
 
+TEST_F(PlayedTandasTest, MovingAJoinedSessionJoinsTheTandaItSplit) {
+    // A restart split one tanda: its first track in one session, the rest in
+    // the next. "Join with previous" copies the later rows to the earlier
+    // session, then moveSession() runs before the later one is deleted.
+    const QString tanda = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const int earlier = newSession();
+    const int later = newSession();
+    const qint64 a = play(earlier, 1, QStringLiteral("21:00:00"), tanda);
+    const qint64 b = play(later, 2, QStringLiteral("21:05:00"), tanda);
+    const qint64 c = play(later, 3, QStringLiteral("21:08:00"), tanda);
+    ASSERT_EQ(3, playedtandas::linkPlays(db()));
+    ASSERT_NE(tandaOf(a), tandaOf(b));
+    QSqlQuery(db()).exec(QStringLiteral(
+            "INSERT INTO PlaylistTracks (playlist_id, track_id, position, "
+            "pl_datetime_added) SELECT %1, track_id, position + 1, "
+            "pl_datetime_added FROM PlaylistTracks WHERE playlist_id = %2")
+                    .arg(earlier)
+                    .arg(later));
+
+    EXPECT_TRUE(playedtandas::moveSession(db(), later, earlier));
+
+    EXPECT_EQ(tandaOf(a), tandaOf(b));
+    EXPECT_EQ(tandaOf(a), tandaOf(c));
+    EXPECT_EQ(earlier, sessionOfTanda(tandaOf(c)));
+    EXPECT_EQ(1, count(QStringLiteral("SELECT COUNT(*) FROM tangoq_played_tanda")));
+    EXPECT_EQ(0,
+            count(QStringLiteral("SELECT COUNT(*) FROM tangoq_play WHERE playlist_id = %1")
+                            .arg(later)));
+}
+
+TEST_F(PlayedTandasTest, MergingLeavesSeparateTandasApart) {
+    // The same queue tanda twice in one night, with another tanda between.
+    const QString first = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const QString second = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const int session = newSession();
+    const qint64 a = play(session, 1, QStringLiteral("21:00:00"), first);
+    play(session, 2, QStringLiteral("21:10:00"), second);
+    const qint64 c = play(session, 3, QStringLiteral("21:20:00"), first);
+    ASSERT_EQ(3, playedtandas::linkPlays(db()));
+
+    EXPECT_EQ(0, playedtandas::mergeSplitTandas(db(), session));
+
+    EXPECT_NE(tandaOf(a), tandaOf(c));
+}
+
+TEST_F(PlayedTandasTest, ADeletedPlaylistTakesItsDataAlong) {
+    const QString tanda = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const int deleted = newSession();
+    const int kept = newSession();
+    play(deleted, 1, QStringLiteral("21:00:00"), tanda);
+    play(kept, 2, QStringLiteral("22:00:00"), tanda);
+    ASSERT_EQ(2, playedtandas::linkPlays(db()));
+    // A tanda in a playlist, as the queue and playlists will keep them.
+    QSqlQuery(db()).exec(QStringLiteral(
+            "INSERT INTO tangoq_list_tanda (id, playlist_id, type, "
+            "anchor_position) VALUES ('t1', %1, 0, 1)")
+                    .arg(deleted));
+    QSqlQuery(db()).exec(QStringLiteral(
+            "INSERT INTO tangoq_list_tanda_track (tanda_id, member_index, "
+            "track_id) VALUES ('t1', 0, 1)"));
+
+    EXPECT_TRUE(playedtandas::removePlaylists(db(), {QString::number(deleted)}));
+
+    EXPECT_EQ(1, count(QStringLiteral("SELECT COUNT(*) FROM tangoq_play")));
+    EXPECT_EQ(1, count(QStringLiteral("SELECT COUNT(*) FROM tangoq_played_tanda")));
+    EXPECT_EQ(0, count(QStringLiteral("SELECT COUNT(*) FROM tangoq_list_tanda")));
+    EXPECT_EQ(0, count(QStringLiteral("SELECT COUNT(*) FROM tangoq_list_tanda_track")));
+    EXPECT_EQ(kept,
+            value(QStringLiteral("SELECT playlist_id FROM tangoq_play")).toInt());
+}
+
+TEST_F(PlayedTandasTest, APurgedTrackTakesItsPlaysAlong) {
+    const QString tanda = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const QString alone = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const int session = newSession();
+    play(session, 1, QStringLiteral("21:00:00"), tanda);
+    const qint64 kept = play(session, 2, QStringLiteral("21:03:00"), tanda);
+    play(session, 1, QStringLiteral("21:10:00"), alone);
+    ASSERT_EQ(3, playedtandas::linkPlays(db()));
+
+    EXPECT_TRUE(playedtandas::removeTrackPlays(db(), {QVariant(1)}));
+
+    EXPECT_EQ(1, count(QStringLiteral("SELECT COUNT(*) FROM tangoq_play")));
+    // The tanda keeps its other track; the one left empty is gone.
+    EXPECT_EQ(1, count(QStringLiteral("SELECT COUNT(*) FROM tangoq_played_tanda")));
+    EXPECT_NE(0, tandaOf(kept));
+}
+
 TEST_F(PlayedTandasTest, TheLibraryIdIsCreatedOnceAndKept) {
     const QString id = playedtandas::libraryId(db());
 
