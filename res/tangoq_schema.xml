@@ -54,4 +54,49 @@ Statements are split on semicolons, so do not use them anywhere else.
       ALTER TABLE tangoq_play ADD COLUMN tanda_size INTEGER;
     </sql>
   </revision>
+  <revision version="3" min_compatible="1">
+    <description>
+      Tandas as they were played: one row per tanda per history session,
+      which its plays point to. A session keeps its own tandas even when the
+      same queue tanda is played again in another session. The tanda columns
+      of tangoq_play stay the raw record. AUTOINCREMENT keeps the id of a
+      deleted played tanda from being reused.
+
+      The tandas of a playlist: the playlist (the Auto DJ queue, whose tandas
+      were kept in the settings file until now, or any other playlist), each
+      tanda's type (as in tangoq_play.tanda_type), name, one-based anchor
+      position in the playlist and collapsed state, and its tracks in order.
+    </description>
+    <sql>
+      CREATE TABLE IF NOT EXISTS tangoq_played_tanda (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        playlist_id INTEGER NOT NULL,
+        queue_tanda_id TEXT NOT NULL,
+        type INTEGER NOT NULL,
+        name TEXT,
+        first_played_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_tangoq_played_tanda_playlist_id
+        ON tangoq_played_tanda (playlist_id);
+      ALTER TABLE tangoq_play ADD COLUMN played_tanda_id INTEGER;
+      CREATE INDEX IF NOT EXISTS idx_tangoq_play_played_tanda_id
+        ON tangoq_play (played_tanda_id);
+      CREATE TABLE IF NOT EXISTS tangoq_list_tanda (
+        id TEXT PRIMARY KEY,
+        playlist_id INTEGER NOT NULL,
+        type INTEGER NOT NULL,
+        name TEXT,
+        anchor_position INTEGER NOT NULL,
+        collapsed INTEGER NOT NULL DEFAULT 1
+      );
+      CREATE INDEX IF NOT EXISTS idx_tangoq_list_tanda_playlist_id
+        ON tangoq_list_tanda (playlist_id);
+      CREATE TABLE IF NOT EXISTS tangoq_list_tanda_track (
+        tanda_id TEXT NOT NULL,
+        member_index INTEGER NOT NULL,
+        track_id INTEGER NOT NULL,
+        PRIMARY KEY (tanda_id, member_index)
+      );
+    </sql>
+  </revision>
 </schema>

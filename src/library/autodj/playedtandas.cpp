@@ -1,0 +1,271 @@
+// TangoQ, a Mixxx fork purpose-built for Argentine Tango DJs.
+// Copyright © 2026 Seemanta Dutta (TangoQ).
+//
+// This file is part of TangoQ and is licensed under the GNU General Public
+// License, version 2 or later. TangoQ is based on Mixxx (Copyright © 2001-2026
+// the Mixxx Development Team); see the LICENSE file for the full text.
+
+#include "library/autodj/playedtandas.h"
+
+#include <QSqlError>
+#include <QSqlQuery>
+#include <QUuid>
+#include <QVariant>
+#include <QVector>
+
+#include "library/dao/playlistdao.h"
+#include "library/dao/settingsdao.h"
+
+namespace playedtandas {
+
+namespace {
+
+const QString kLibraryIdKey = QStringLiteral("tangoq.library.id");
+
+bool exec(QSqlQuery& query, const char* what) {
+    if (query.exec()) {
+        return true;
+    }
+    qWarning() << "Played tandas:" << what << "failed:" << query.lastError().text();
+    return false;
+}
+
+struct UnmatchedPlay {
+    qint64 id;
+    QVariant trackId;
+    QVariant playedAt;
+};
+
+// Moves each play to the history session that holds its row, or deletes it
+// if there is none or more than one. Returns false on a database error.
+bool relinkPlays(const QSqlDatabase& database, RepairResult* pResult) {
+    QSqlQuery unmatched(database);
+    unmatched.prepare(QStringLiteral(
+            "SELECT id, track_id, played_at FROM tangoq_play WHERE NOT EXISTS ("
+            "SELECT 1 FROM PlaylistTracks "
+            "WHERE PlaylistTracks.playlist_id = tangoq_play.playlist_id "
+            "AND PlaylistTracks.track_id = tangoq_play.track_id "
+            "AND PlaylistTracks.pl_datetime_added = tangoq_play.played_at)"));
+    if (!exec(unmatched, "finding plays without a history row")) {
+        return false;
+    }
+    QVector<UnmatchedPlay> plays;
+    while (unmatched.next()) {
+        plays.append({unmatched.value(0).toLongLong(),
+                unmatched.value(1),
+                unmatched.value(2)});
+    }
+    for (const UnmatchedPlay& play : std::as_const(plays)) {
+        QSqlQuery sessions(database);
+        sessions.prepare(QStringLiteral(
+                "SELECT DISTINCT PlaylistTracks.playlist_id FROM PlaylistTracks "
+                "JOIN Playlists ON Playlists.id = PlaylistTracks.playlist_id "
+                "WHERE Playlists.hidden = :hidden "
+                "AND PlaylistTracks.track_id = :track_id "
+                "AND PlaylistTracks.pl_datetime_added = :played_at"));
+        sessions.bindValue(QStringLiteral(":hidden"),
+                static_cast<int>(PlaylistDAO::PLHT_SET_LOG));
+        sessions.bindValue(QStringLiteral(":track_id"), play.trackId);
+        sessions.bindValue(QStringLiteral(":played_at"), play.playedAt);
+        if (!exec(sessions, "finding the session of a play")) {
+            return false;
+        }
+        QVector<int> playlistIds;
+        while (sessions.next()) {
+            playlistIds.append(sessions.value(0).toInt());
+        }
+        QSqlQuery change(database);
+        if (playlistIds.size() == 1) {
+            change.prepare(QStringLiteral(
+                    "UPDATE tangoq_play SET playlist_id = :playlist_id WHERE id = :id"));
+            change.bindValue(QStringLiteral(":playlist_id"), playlistIds.first());
+        } else {
+            change.prepare(QStringLiteral("DELETE FROM tangoq_play WHERE id = :id"));
+        }
+        change.bindValue(QStringLiteral(":id"), play.id);
+        if (!exec(change, "moving or deleting a play")) {
+            return false;
+        }
+        if (playlistIds.size() == 1) {
+            ++pResult->relinkedPlays;
+        } else {
+            ++pResult->removedPlays;
+        }
+    }
+    return true;
+}
+
+// Unlinks plays whose played tanda is missing or belongs to another session,
+// e.g. after the play was moved by relinkPlays().
+bool unlinkForeignPlays(const QSqlDatabase& database) {
+    QSqlQuery query(database);
+    query.prepare(QStringLiteral(
+            "UPDATE tangoq_play SET played_tanda_id = NULL "
+            "WHERE played_tanda_id IS NOT NULL AND NOT EXISTS ("
+            "SELECT 1 FROM tangoq_played_tanda "
+            "WHERE tangoq_played_tanda.id = tangoq_play.played_tanda_id "
+            "AND tangoq_played_tanda.playlist_id = tangoq_play.playlist_id)"));
+    return exec(query, "unlinking plays of another session");
+}
+
+struct SessionPlay {
+    qint64 id;
+    QString queueTandaId;
+    QVariant type;
+    QVariant name;
+    QVariant playedAt;
+    qint64 playedTandaId; // 0 if unlinked
+};
+
+// Applies the rule in the header to one session. Returns the number of plays
+// linked, or -1 on a database error.
+int linkSessionPlays(const QSqlDatabase& database, int playlistId) {
+    QSqlQuery select(database);
+    select.prepare(QStringLiteral(
+            "SELECT id, tanda_id, tanda_type, tanda_name, played_at, "
+            "played_tanda_id FROM tangoq_play "
+            "WHERE playlist_id = :playlist_id AND tanda_id IS NOT NULL "
+            "ORDER BY played_at, id"));
+    select.bindValue(QStringLiteral(":playlist_id"), playlistId);
+    if (!exec(select, "reading the plays of a session")) {
+        return -1;
+    }
+    QVector<SessionPlay> plays;
+    while (select.next()) {
+        plays.append({select.value(0).toLongLong(),
+                select.value(1).toString(),
+                select.value(2),
+                select.value(3),
+                select.value(4),
+                select.value(5).isNull() ? 0 : select.value(5).toLongLong()});
+    }
+
+    int linked = 0;
+    qint64 currentTandaId = 0;
+    QString currentQueueTandaId;
+    for (const SessionPlay& play : std::as_const(plays)) {
+        if (play.playedTandaId != 0) {
+            currentTandaId = play.playedTandaId;
+            currentQueueTandaId = play.queueTandaId;
+            continue;
+        }
+        if (currentTandaId == 0 || currentQueueTandaId != play.queueTandaId) {
+            QSqlQuery insert(database);
+            insert.prepare(QStringLiteral(
+                    "INSERT INTO tangoq_played_tanda (playlist_id, "
+                    "queue_tanda_id, type, name, first_played_at) VALUES "
+                    "(:playlist_id, :queue_tanda_id, :type, :name, :played_at)"));
+            insert.bindValue(QStringLiteral(":playlist_id"), playlistId);
+            insert.bindValue(QStringLiteral(":queue_tanda_id"), play.queueTandaId);
+            insert.bindValue(QStringLiteral(":type"),
+                    play.type.isNull() ? QVariant(0) : play.type);
+            insert.bindValue(QStringLiteral(":name"), play.name);
+            insert.bindValue(QStringLiteral(":played_at"), play.playedAt);
+            if (!exec(insert, "creating a played tanda")) {
+                return -1;
+            }
+            currentTandaId = insert.lastInsertId().toLongLong();
+            currentQueueTandaId = play.queueTandaId;
+        } else {
+            // The latest play's name and type win.
+            QSqlQuery update(database);
+            update.prepare(QStringLiteral(
+                    "UPDATE tangoq_played_tanda SET type = :type, name = :name "
+                    "WHERE id = :id"));
+            update.bindValue(QStringLiteral(":type"),
+                    play.type.isNull() ? QVariant(0) : play.type);
+            update.bindValue(QStringLiteral(":name"), play.name);
+            update.bindValue(QStringLiteral(":id"), currentTandaId);
+            if (!exec(update, "updating a played tanda")) {
+                return -1;
+            }
+        }
+        QSqlQuery link(database);
+        link.prepare(QStringLiteral(
+                "UPDATE tangoq_play SET played_tanda_id = :tanda WHERE id = :id"));
+        link.bindValue(QStringLiteral(":tanda"), currentTandaId);
+        link.bindValue(QStringLiteral(":id"), play.id);
+        if (!exec(link, "linking a play")) {
+            return -1;
+        }
+        ++linked;
+    }
+    return linked;
+}
+
+} // namespace
+
+int linkPlays(const QSqlDatabase& database, int playlistId) {
+    QSqlQuery sessions(database);
+    if (playlistId == kAllSessions) {
+        sessions.prepare(QStringLiteral(
+                "SELECT DISTINCT playlist_id FROM tangoq_play "
+                "WHERE tanda_id IS NOT NULL AND played_tanda_id IS NULL"));
+    } else {
+        sessions.prepare(QStringLiteral(
+                "SELECT DISTINCT playlist_id FROM tangoq_play "
+                "WHERE tanda_id IS NOT NULL AND played_tanda_id IS NULL "
+                "AND playlist_id = :playlist_id"));
+        sessions.bindValue(QStringLiteral(":playlist_id"), playlistId);
+    }
+    if (!exec(sessions, "finding sessions with unlinked plays")) {
+        return -1;
+    }
+    QVector<int> playlistIds;
+    while (sessions.next()) {
+        playlistIds.append(sessions.value(0).toInt());
+    }
+    int linked = 0;
+    for (int id : std::as_const(playlistIds)) {
+        const int linkedInSession = linkSessionPlays(database, id);
+        if (linkedInSession < 0) {
+            return -1;
+        }
+        linked += linkedInSession;
+    }
+    return linked;
+}
+
+int removeEmptyTandas(const QSqlDatabase& database) {
+    QSqlQuery query(database);
+    query.prepare(QStringLiteral(
+            "DELETE FROM tangoq_played_tanda WHERE NOT EXISTS ("
+            "SELECT 1 FROM tangoq_play "
+            "WHERE tangoq_play.played_tanda_id = tangoq_played_tanda.id)"));
+    if (!exec(query, "deleting empty played tandas")) {
+        return -1;
+    }
+    return query.numRowsAffected();
+}
+
+RepairResult repair(const QSqlDatabase& database) {
+    RepairResult result;
+    if (!relinkPlays(database, &result) || !unlinkForeignPlays(database)) {
+        return result;
+    }
+    const int linked = linkPlays(database);
+    if (linked > 0) {
+        result.linkedPlays = linked;
+    }
+    const int removed = removeEmptyTandas(database);
+    if (removed > 0) {
+        result.removedTandas = removed;
+    }
+    return result;
+}
+
+QString libraryId(const QSqlDatabase& database) {
+    const SettingsDAO settings(database);
+    QString id = settings.getValue(kLibraryIdKey);
+    if (!id.isEmpty()) {
+        return id;
+    }
+    id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    if (!settings.setValue(kLibraryIdKey, id)) {
+        qWarning() << "Played tandas: could not save the library id";
+        return QString();
+    }
+    return id;
+}
+
+} // namespace playedtandas

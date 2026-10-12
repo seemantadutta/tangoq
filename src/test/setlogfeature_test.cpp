@@ -12,6 +12,7 @@
 #include <QSignalSpy>
 
 #include "library/dao/playlistdao.h"
+#include "library/library_prefs.h"
 #include "test/librarytest.h"
 #include "track/track.h"
 
@@ -33,6 +34,19 @@ class SetlogFeatureTest : public LibraryTest {
         return pTrack ? pTrack->getId() : TrackId();
     }
 };
+
+TEST_F(SetlogFeatureTest, ShortSessionsAreKept) {
+    // A higher value from an old Mixxx profile would delete short History
+    // sessions, with the preference hidden in TangoQ.
+    config()->setValue(mixxx::library::prefs::kHistoryMinTracksToKeepConfigKey, 5);
+
+    EXPECT_TRUE(SetlogFeature::keepEveryHistorySession(config()));
+
+    EXPECT_EQ(1,
+            config()->getValue(mixxx::library::prefs::kHistoryMinTracksToKeepConfigKey,
+                    0));
+    EXPECT_FALSE(SetlogFeature::keepEveryHistorySession(config()));
+}
 
 TEST_F(SetlogFeatureTest, TangoSessionIsNamedByItsStartDateAndTime) {
     // A session is named when TangoQ first plays a track, so the name says
