@@ -58,8 +58,9 @@ TangoPlay describe(const TrackPointer& pTrack,
         bool live);
 
 /// Saves the play next to its history row, which is the most recent row for
-/// its track in the history session. Returns false if that row is missing or
-/// the table cannot be written (e.g. the TangoQ tables do not exist).
+/// its track in the history session, and links it to its played tanda (see
+/// playedtandas.h). Returns false if that row is missing or the table cannot
+/// be written (e.g. the TangoQ tables do not exist).
 bool save(const QSqlDatabase& database, int playlistId, const TangoPlay& play);
 
 /// The saved plays of a history playlist, by 1-based position in it. A play

@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include <QColor>
+#include <QSqlQuery>
 
 #include "control/controlobject.h"
 #include "control/controlpotmeter.h"
@@ -166,6 +167,51 @@ TEST_F(TangoPlayTest, TheHistoryKeepsThePlayAsItHappened) {
     EXPECT_EQ(TangoPlayRole::Cortina, plays.value(2).role);
     EXPECT_FALSE(plays.value(2).live);
     EXPECT_FALSE(plays.value(2).inTanda());
+}
+
+TEST_F(TangoPlayTest, EachPlayJoinsItsPlayedTanda) {
+    // The same queue tanda, rehearsed and then played at the gig: each
+    // session gets its own played tanda, and a cortina does not split one.
+    const QUuid tandaId = QUuid::createUuid();
+    auto inTanda = [&](const TrackPointer& pTrack) {
+        TangoPlay play;
+        play.track = pTrack;
+        play.tandaId = tandaId;
+        play.tandaType = static_cast<int>(TandaType::Tango);
+        play.tandaName = QStringLiteral("Di Sarli");
+        return play;
+    };
+    const int rehearsal = newSession(QDateTime(QDate(2026, 10, 9), QTime(18, 0)));
+    const int gig = newSession(QDateTime(QDate(2026, 10, 10), QTime(21, 0)));
+    logPlay(rehearsal, inTanda(m_pFirst));
+    logPlay(gig, inTanda(m_pFirst));
+    TangoPlay cortina;
+    cortina.track = m_pSecond;
+    cortina.role = TangoPlayRole::Cortina;
+    logPlay(gig, cortina);
+    logPlay(gig, inTanda(m_pSecond));
+
+    auto count = [this](const QString& sql) {
+        QSqlQuery query(database());
+        return query.exec(sql) && query.next() ? query.value(0).toInt() : -1;
+    };
+    EXPECT_EQ(0,
+            count(QStringLiteral("SELECT COUNT(*) FROM tangoq_play WHERE "
+                                 "tanda_id IS NOT NULL AND played_tanda_id IS NULL")));
+    EXPECT_EQ(1,
+            count(QStringLiteral("SELECT COUNT(*) FROM tangoq_played_tanda "
+                                 "WHERE playlist_id = %1")
+                            .arg(rehearsal)));
+    EXPECT_EQ(1,
+            count(QStringLiteral("SELECT COUNT(*) FROM tangoq_played_tanda "
+                                 "WHERE playlist_id = %1")
+                            .arg(gig)));
+    EXPECT_EQ(2,
+            count(QStringLiteral("SELECT COUNT(*) FROM tangoq_play JOIN "
+                                 "tangoq_played_tanda ON tangoq_played_tanda.id = "
+                                 "tangoq_play.played_tanda_id WHERE "
+                                 "tangoq_played_tanda.playlist_id = %1")
+                            .arg(gig)));
 }
 
 TEST_F(TangoPlayTest, JoiningSessionsKeepsTheirPlays) {
