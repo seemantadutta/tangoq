@@ -3,6 +3,7 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include <QElapsedTimer>
 #include <QMetaObject>
 #include <QScopedPointer>
 #include <QSignalSpy>
@@ -576,6 +577,66 @@ TEST_F(AutoDJProcessorTest, TandaTransition_ZeroGapStartsIncomingAtStartMarker) 
 
     ControlObject::set(ConfigKey("[AutoDJ]", "keep_queue"), 0.0);
 }
+TEST_F(AutoDJProcessorTest, History_AnEditDuringTheTandaGapKeepsTheNextPlay) {
+    // #89: between two tracks of a Tango set there is a short gap. A queue
+    // edit in that moment, even appending a track at the end, must not lose
+    // the start of the waiting track, which is what History records.
+    ControlObject::set(ConfigKey("[AutoDJ]", "keep_queue"), 1.0);
+    pProcessor->setTransitionMode(AutoDJProcessor::TransitionMode::TandaTransition);
+    pProcessor->setTandaGapSeconds(1);
+
+    const TrackId firstId = addTrackToCollection(kTrackLocationTest);
+    const TrackId secondId = addTrackToCollection(
+            QStringLiteral("id3-test-data/cover-test-jpg.mp3"));
+    ASSERT_TRUE(firstId.isValid());
+    ASSERT_TRUE(secondId.isValid());
+    ASSERT_NE(firstId, secondId);
+
+    mixer.crossfader.set(-1.0);
+    TrackPointer pFirst = newTestTrack(firstId);
+    pFirst->setDuration(100);
+    TrackPointer pSecond = newTestTrack(secondId);
+    pSecond->setDuration(100);
+    deck1.slotLoadTrack(pFirst, true);
+    deck1.fakeTrackLoadedEvent(pFirst);
+
+    PlaylistTableModel* pAutoDJTableModel = pProcessor->getTableModel();
+    pAutoDJTableModel->appendTrack(firstId);
+    pAutoDJTableModel->appendTrack(secondId);
+
+    QSignalSpy started(pProcessor.data(), &AutoDJProcessor::keepQueueTrackStarted);
+
+    EXPECT_CALL(*pProcessor, emitLoadTrackToPlayer(_, QString("[Channel2]"), false));
+    EXPECT_CALL(*pProcessor, emitAutoDJStateChanged(AutoDJProcessor::ADJ_IDLE));
+    ASSERT_EQ(AutoDJProcessor::ADJ_OK, pProcessor->toggleAutoDJ(true));
+    deck2.slotLoadTrack(pSecond, false);
+    deck2.fakeTrackLoadedEvent(pSecond);
+    ASSERT_EQ(1, started.count());
+
+    // The first track ends: the gap starts and the second track waits.
+    EXPECT_CALL(*pProcessor, emitLoadTrackToPlayer(_, QString("[Channel1]"), false))
+            .Times(testing::AnyNumber());
+    deck1.playposition.set(1.0);
+    ASSERT_DOUBLE_EQ(0.0, deck1.play.get());
+    ASSERT_DOUBLE_EQ(0.0, deck2.play.get());
+
+    // An edit during the gap.
+    pAutoDJTableModel->appendTrack(firstId);
+
+    QElapsedTimer waited;
+    waited.start();
+    while (deck2.play.get() == 0.0 && waited.elapsed() < 5000) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+    }
+    ASSERT_DOUBLE_EQ(1.0, deck2.play.get());
+
+    ASSERT_EQ(2, started.count());
+    EXPECT_EQ(secondId, started.at(1).at(0).value<TrackPointer>()->getId());
+    EXPECT_EQ(2, started.at(1).at(1).toInt());
+
+    ControlObject::set(ConfigKey("[AutoDJ]", "keep_queue"), 0.0);
+}
+
 TEST_F(AutoDJProcessorTest, TandaTransition_MarkedCortinaFadeStartsEnvelopeAtMarker) {
     config()->set(ConfigKey("[Auto DJ]", "CortinaFadeMode"), QString("1"));
     ControlObject::set(ConfigKey("[AutoDJ]", "keep_queue"), 1.0);
