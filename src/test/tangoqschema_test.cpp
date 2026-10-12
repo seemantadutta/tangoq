@@ -73,6 +73,12 @@ TEST_F(TangoQSchemaTest, CreatesTheTangoQTablesWithTheirOwnVersion) {
 
     EXPECT_TRUE(tableExists(dbConnection(), QStringLiteral("tangoq_cortina")));
     EXPECT_TRUE(tableExists(dbConnection(), QStringLiteral("tangoq_play")));
+    EXPECT_TRUE(tableExists(dbConnection(), QStringLiteral("tangoq_played_tanda")));
+    EXPECT_TRUE(tableExists(dbConnection(), QStringLiteral("tangoq_list_tanda")));
+    EXPECT_TRUE(tableExists(dbConnection(), QStringLiteral("tangoq_list_tanda_track")));
+    // Any playlist can hold tandas, not only the Auto DJ queue.
+    EXPECT_TRUE(QSqlQuery(dbConnection())
+                    .exec(QStringLiteral("SELECT playlist_id FROM tangoq_list_tanda")));
     const SettingsDAO settings(dbConnection());
     EXPECT_EQ(QString::number(MixxxDb::kRequiredTangoQSchemaVersion),
             settings.getValue(kVersionKey));
@@ -142,6 +148,28 @@ TEST_F(TangoQSchemaTest, UpgradesFromTheFirstRevisionKeepingItsRows) {
             count(dbConnection(),
                     QStringLiteral("SELECT COUNT(*) FROM tangoq_play "
                                    "WHERE track_id = 7 AND tanda_id IS NULL")));
+    EXPECT_TRUE(QFile::exists(backupPath()));
+}
+
+TEST_F(TangoQSchemaTest, UpgradesFromTheSecondRevisionKeepingItsPlays) {
+    // A 1.0.3 database: its plays keep their tanda and get no played tanda
+    // until the repair at startup links them.
+    ASSERT_TRUE(MixxxDb::initTangoQSchema(dbConnection(),
+            m_backupDir.filePath(QStringLiteral("before-2.db")),
+            2));
+    QSqlQuery(dbConnection()).exec(QStringLiteral(
+            "INSERT INTO tangoq_play (playlist_id, track_id, played_at, tanda_id, "
+            "tanda_type, tanda_name) VALUES (3, 7, '2026-09-27 20:15:00', "
+            "'4a1c6b8e-0000-4000-8000-000000000001', 1, 'Canaro valses')"));
+
+    EXPECT_TRUE(MixxxDb::initTangoQSchema(dbConnection(), backupPath()));
+
+    EXPECT_EQ(1,
+            count(dbConnection(),
+                    QStringLiteral("SELECT COUNT(*) FROM tangoq_play WHERE "
+                                   "tanda_name = 'Canaro valses' AND "
+                                   "played_tanda_id IS NULL")));
+    EXPECT_EQ(0, count(dbConnection(), QStringLiteral("SELECT COUNT(*) FROM tangoq_played_tanda")));
     EXPECT_TRUE(QFile::exists(backupPath()));
 }
 

@@ -30,6 +30,12 @@ class SetlogFeature : public BasePlaylistFeature {
     static int createTangoSessionPlaylist(
             PlaylistDAO* pPlaylistDao, const QDateTime& startTime);
 
+    /// History is TangoQ's record of what was played, and TangoQ hides the
+    /// preference that deletes short sessions. Lowers a higher value carried
+    /// over from an old Mixxx profile to 1, so only empty sessions are
+    /// deleted. Returns true if it changed the setting.
+    static bool keepEveryHistorySession(const UserSettingsPointer& pConfig);
+
   public slots:
     void onRightClick(const QPoint& globalPos) override;
     void onRightClickChild(const QPoint& globalPos, const QModelIndex& index) override;

@@ -45,6 +45,7 @@ SetlogFeature::SetlogFeature(
           m_yearNodeId(kInvalidPlaylistId),
           m_pLibrary(pLibrary),
           m_pConfig(pConfig) {
+    keepEveryHistorySession(m_pConfig);
     // remove unneeded entries
     deleteAllUnlockedPlaylistsWithFewerTracks();
 
@@ -694,6 +695,16 @@ void SetlogFeature::logPlayedTrack(const TrackPointer& pTrack) {
 bool SetlogFeature::isTangoHistory() const {
     return ControlObject::get(ConfigKey(QStringLiteral("[AutoDJ]"),
                    QStringLiteral("keep_queue"))) > 0.0;
+}
+
+// static
+bool SetlogFeature::keepEveryHistorySession(const UserSettingsPointer& pConfig) {
+    if (pConfig->getValue(kHistoryMinTracksToKeepConfigKey,
+                kHistoryMinTracksToKeepDefault) <= 1) {
+        return false;
+    }
+    pConfig->setValue(kHistoryMinTracksToKeepConfigKey, 1);
+    return true;
 }
 
 // static

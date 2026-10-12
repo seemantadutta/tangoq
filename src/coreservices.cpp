@@ -22,9 +22,11 @@
 #include "database/mixxxdb.h"
 #include "effects/effectsmanager.h"
 #include "engine/enginemixer.h"
+#include "library/autodj/playedtandas.h"
 #include "library/coverartcache.h"
 #include "library/library.h"
 #include "library/library_prefs.h"
+#include "library/queryutil.h"
 #include "library/trackcollection.h"
 #include "library/trackcollectionmanager.h"
 #include "mixer/playerinfo.h"
@@ -946,7 +948,21 @@ bool CoreServices::initializeDatabase() {
                     .filePath(
                             QStringLiteral("tangoq.db.pre-tangoq-schema-%1.bak")
                                     .arg(MixxxDb::kRequiredTangoQSchemaVersion));
-    MixxxDb::initTangoQSchema(dbConnection, backupFilePath);
+    if (MixxxDb::initTangoQSchema(dbConnection, backupFilePath)) {
+        // Bring the play records and played tandas in line with History, in
+        // case the database was changed outside TangoQ or by an older one.
+        ScopedTransaction transaction(dbConnection);
+        const playedtandas::RepairResult repaired = playedtandas::repair(dbConnection);
+        transaction.commit();
+        if (repaired.changed()) {
+            kLogger.info() << "History play records repaired:"
+                           << repaired.relinkedPlays << "moved,"
+                           << repaired.removedPlays << "removed,"
+                           << repaired.linkedPlays << "linked to tandas,"
+                           << repaired.removedTandas << "empty tandas removed";
+        }
+        playedtandas::libraryId(dbConnection);
+    }
     return true;
 }
 
