@@ -14,9 +14,11 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSignalSpy>
+#include <QSqlQuery>
 
 #include "control/controlobject.h"
 #include "control/controlpotmeter.h"
+#include "database/mixxxdb.h"
 #include "library/autodj/cortinaregistry.h"
 #include "library/autodj/performanceregistry.h"
 #include "library/autodj/tandacolorpalette.h"
@@ -821,4 +823,124 @@ TEST_F(TandaQueueDaoTest, TypeColumnFlagsASetThatDoesNotReadLikeAMilonga) {
         EXPECT_FALSE(arguments.at(2).value<QList<int>>().contains(
                 TandaQueueModel::ProblemRole));
     }
+}
+
+// The queue's tandas kept in the database, as the tandas of the Auto DJ
+// playlist, instead of the settings file.
+class TandaQueueStateDbTest : public MixxxDbTest {
+  protected:
+    TandaQueueStateDbTest()
+            : MixxxDbTest(/*inMemoryDbConnection*/ true) {
+    }
+
+    void SetUp() override {
+        ASSERT_TRUE(MixxxDb::initDatabaseSchema(dbConnection()));
+        ASSERT_TRUE(MixxxDb::initTangoQSchema(dbConnection(), QString()));
+    }
+
+    int count(const QString& sql) const {
+        QSqlQuery query(dbConnection());
+        return query.exec(sql) && query.next() ? query.value(0).toInt() : -1;
+    }
+
+    static constexpr int kQueue = 1;
+};
+
+TEST_F(TandaQueueStateDbTest, TandasAreSavedAndRestoredFromTheDatabase) {
+    TandaQueueState state(config());
+    state.attachDatabase(dbConnection(), kQueue);
+    state.restore(queue({1, 2, 3, 4, 5}));
+    const QUuid tanda = state.classify({2, 3, 4}, TandaType::Vals);
+    ASSERT_FALSE(tanda.isNull());
+    ASSERT_TRUE(state.setName(tanda, QStringLiteral("Canaro valses")));
+    ASSERT_TRUE(state.setCollapsed(tanda, false));
+
+    EXPECT_EQ(1, count(QStringLiteral("SELECT COUNT(*) FROM tangoq_list_tanda")));
+    EXPECT_EQ(3, count(QStringLiteral("SELECT COUNT(*) FROM tangoq_list_tanda_track")));
+    // Not written to the settings file any more.
+    EXPECT_TRUE(config()->getValue(kTandaStateConfigKey, QString()).isEmpty());
+
+    TandaQueueState restored(config());
+    restored.attachDatabase(dbConnection(), kQueue);
+    restored.restore(queue({1, 2, 3, 4, 5}));
+    ASSERT_EQ(1, restored.spans().size());
+    const TandaSpan& span = restored.spans().first();
+    EXPECT_EQ(tanda, span.id);
+    EXPECT_EQ(TandaType::Vals, span.type);
+    EXPECT_EQ(QStringLiteral("Canaro valses"), span.name);
+    EXPECT_EQ(2, span.anchorPosition);
+    EXPECT_FALSE(span.collapsed);
+    EXPECT_EQ(queue({2, 3, 4}), span.members);
+}
+
+TEST_F(TandaQueueStateDbTest, TheTandasOf103AreTakenOverOnce) {
+    // TangoQ 1.0.3 kept the tandas in the settings file.
+    {
+        TandaQueueState old(config());
+        old.restore(queue({1, 2, 3, 4}));
+        ASSERT_FALSE(old.classify({1, 2}, TandaType::Milonga).isNull());
+    }
+    const QString settingsValue = config()->getValue(kTandaStateConfigKey, QString());
+    ASSERT_FALSE(settingsValue.isEmpty());
+
+    TandaQueueState state(config());
+    state.attachDatabase(dbConnection(), kQueue);
+    state.restore(queue({1, 2, 3, 4}));
+
+    ASSERT_EQ(1, state.spans().size());
+    EXPECT_EQ(TandaType::Milonga, state.spans().first().type);
+    EXPECT_EQ(1, count(QStringLiteral("SELECT COUNT(*) FROM tangoq_list_tanda")));
+    // Left as it was, for a DJ who goes back to 1.0.3.
+    EXPECT_EQ(settingsValue, config()->getValue(kTandaStateConfigKey, QString()));
+
+    // Ungrouping everything does not bring the old value back.
+    ASSERT_TRUE(state.ungroup(state.spans().first().id));
+    TandaQueueState restored(config());
+    restored.attachDatabase(dbConnection(), kQueue);
+    restored.restore(queue({1, 2, 3, 4}));
+    EXPECT_TRUE(restored.spans().isEmpty());
+}
+
+TEST_F(TandaQueueStateDbTest, EachPlaylistKeepsItsOwnTandas) {
+    TandaQueueState first(config());
+    first.attachDatabase(dbConnection(), kQueue);
+    first.restore(queue({1, 2, 3}));
+    ASSERT_FALSE(first.classify({1, 2}, TandaType::Tango).isNull());
+    TandaQueueState second(config());
+    second.attachDatabase(dbConnection(), kQueue + 1);
+    second.restore(queue({1, 2, 3}));
+    ASSERT_FALSE(second.classify({2, 3}, TandaType::Vals).isNull());
+
+    TandaQueueState restored(config());
+    restored.attachDatabase(dbConnection(), kQueue);
+    restored.restore(queue({1, 2, 3}));
+    ASSERT_EQ(1, restored.spans().size());
+    EXPECT_EQ(TandaType::Tango, restored.spans().first().type);
+    EXPECT_EQ(2, count(QStringLiteral("SELECT COUNT(*) FROM tangoq_list_tanda")));
+}
+
+TEST_F(TandaQueueStateDbTest, AQueueEditedElsewhereStillMatches) {
+    TandaQueueState state(config());
+    state.attachDatabase(dbConnection(), kQueue);
+    state.restore(queue({1, 2, 3, 4}));
+    ASSERT_FALSE(state.classify({3, 4}, TandaType::Tango).isNull());
+
+    // A track was inserted before the tanda while TangoQ was not running.
+    TandaQueueState restored(config());
+    restored.attachDatabase(dbConnection(), kQueue);
+    restored.restore(queue({9, 1, 2, 3, 4}));
+    ASSERT_EQ(1, restored.spans().size());
+    EXPECT_EQ(4, restored.spans().first().anchorPosition);
+}
+
+TEST_F(TandaQueueStateDbTest, WithoutTheTangoQTablesTheSettingsAreUsed) {
+    QSqlQuery(dbConnection()).exec(QStringLiteral("DROP TABLE tangoq_list_tanda_track"));
+    QSqlQuery(dbConnection()).exec(QStringLiteral("DROP TABLE tangoq_list_tanda"));
+    TandaQueueState state(config());
+    state.attachDatabase(dbConnection(), kQueue);
+    state.restore(queue({1, 2, 3}));
+
+    ASSERT_FALSE(state.classify({1, 2}, TandaType::Tango).isNull());
+
+    EXPECT_FALSE(config()->getValue(kTandaStateConfigKey, QString()).isEmpty());
 }

@@ -8,6 +8,7 @@
 #pragma once
 
 #include <QObject>
+#include <QSqlDatabase>
 #include <QString>
 #include <QUuid>
 #include <QVector>
@@ -51,7 +52,13 @@ class TandaQueueState : public QObject {
         return m_queueSnapshot;
     }
 
-    /// Loads persisted spans and validates them against queue.
+    /// Keeps the tandas in the database, as the tandas of this playlist (the
+    /// Auto DJ queue), rather than in the settings file. Call before restore().
+    void attachDatabase(const QSqlDatabase& database, int playlistId);
+
+    /// Loads persisted spans and validates them against queue. With a
+    /// database attached, the first restore takes the tandas TangoQ 1.0.3
+    /// kept in the settings file.
     void restore(const QVector<TrackId>& queue);
     /// Reconciles an ordinary (not an explicit whole-tanda move) queue edit.
     void reconcileQueue(const QVector<TrackId>& queue);
@@ -95,12 +102,18 @@ class TandaQueueState : public QObject {
             int secondLength);
     static bool typeFromString(const QString& value, TandaType* pType);
 
+    bool usesDatabase() const;
+    QVector<TandaSpan> readSettings() const;
+    bool readDatabase(QVector<TandaSpan>* pSpans) const;
     void save();
+    void saveToDatabase();
     void sortSpans();
     int indexById(const QUuid& id) const;
     int dissolveIf(const std::function<bool(const TandaSpan&)>& predicate);
 
     UserSettingsPointer m_pConfig;
+    QSqlDatabase m_database;
+    int m_playlistId{-1};
     QVector<TandaSpan> m_spans;
     QVector<TrackId> m_queueSnapshot;
     bool m_preserveUnchangedSpansOnNextReconcile{false};

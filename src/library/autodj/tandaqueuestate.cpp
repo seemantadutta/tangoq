@@ -10,9 +10,12 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSqlError>
+#include <QSqlQuery>
 #include <QtDebug>
 #include <algorithm>
 
+#include "library/dao/settingsdao.h"
 #include "moc_tandaqueuestate.cpp"
 
 namespace {
@@ -20,6 +23,8 @@ namespace {
 const ConfigKey kTandaStateConfigKey(
         QStringLiteral("[TangoMode]"), QStringLiteral("AutoDjTandasV1"));
 constexpr int kSerializationVersion = 1;
+// Set once the 1.0.3 settings value has been taken into the database.
+const QString kImportedKey = QStringLiteral("tangoq.queue_tandas.imported");
 
 void setError(QString* pError, const QString& error) {
     if (pError) {
@@ -98,22 +103,24 @@ bool TandaQueueState::rangesOverlap(int firstStart,
             secondStart < firstStart + firstLength;
 }
 
-void TandaQueueState::restore(const QVector<TrackId>& queue) {
-    m_queueSnapshot = queue;
-    m_spans.clear();
+void TandaQueueState::attachDatabase(const QSqlDatabase& database, int playlistId) {
+    m_database = database;
+    m_playlistId = playlistId;
+}
 
+bool TandaQueueState::usesDatabase() const {
+    return m_database.isValid() && m_playlistId > 0;
+}
+
+QVector<TandaSpan> TandaQueueState::readSettings() const {
     if (!m_pConfig) {
-        emit spansChanged();
-        return;
+        return {};
     }
-
     const QString serialized =
             m_pConfig->getValue(kTandaStateConfigKey, QString());
     if (serialized.isEmpty()) {
-        emit spansChanged();
-        return;
+        return {};
     }
-
     QJsonParseError parseError;
     const QJsonDocument document =
             QJsonDocument::fromJson(serialized.toUtf8(), &parseError);
@@ -121,11 +128,9 @@ void TandaQueueState::restore(const QVector<TrackId>& queue) {
             document.object().value(QStringLiteral("version")).toInt() !=
                     kSerializationVersion) {
         qWarning() << "Discarding malformed Auto DJ tanda state:" << parseError.errorString();
-        save();
-        emit spansChanged();
-        return;
+        return {};
     }
-
+    QVector<TandaSpan> spans;
     const QJsonArray serializedSpans =
             document.object().value(QStringLiteral("spans")).toArray();
     for (const QJsonValue& value : serializedSpans) {
@@ -138,21 +143,89 @@ void TandaQueueState::restore(const QVector<TrackId>& queue) {
         span.name = object.value(QStringLiteral("name")).toString();
         span.anchorPosition = object.value(QStringLiteral("anchor")).toInt();
         span.collapsed = object.value(QStringLiteral("collapsed")).toBool();
-        if (span.id.isNull() || span.anchorPosition <= 0 ||
-                !typeFromString(object.value(QStringLiteral("type")).toString(),
-                        &span.type)) {
+        if (!typeFromString(object.value(QStringLiteral("type")).toString(),
+                    &span.type)) {
             continue;
         }
         const QJsonArray members = object.value(QStringLiteral("members")).toArray();
         for (const QJsonValue& member : members) {
-            const TrackId trackId(member.toVariant());
-            if (!trackId.isValid()) {
-                span.members.clear();
-                break;
-            }
-            span.members.append(trackId);
+            span.members.append(TrackId(member.toVariant()));
         }
-        if (span.members.isEmpty()) {
+        spans.append(std::move(span));
+    }
+    return spans;
+}
+
+bool TandaQueueState::readDatabase(QVector<TandaSpan>* pSpans) const {
+    QSqlQuery tandas(m_database);
+    tandas.prepare(QStringLiteral(
+            "SELECT id, type, name, anchor_position, collapsed "
+            "FROM tangoq_list_tanda WHERE playlist_id = :playlist_id "
+            "ORDER BY anchor_position"));
+    tandas.bindValue(QStringLiteral(":playlist_id"), m_playlistId);
+    if (!tandas.exec()) {
+        qWarning() << "Cannot read the Auto DJ tandas:" << tandas.lastError().text();
+        return false;
+    }
+    while (tandas.next()) {
+        TandaSpan span;
+        span.id = QUuid(tandas.value(0).toString());
+        const int type = tandas.value(1).toInt();
+        if (type < static_cast<int>(TandaType::Tango) ||
+                type > static_cast<int>(TandaType::NuevoAlternative)) {
+            continue;
+        }
+        span.type = static_cast<TandaType>(type);
+        span.name = tandas.value(2).toString();
+        span.anchorPosition = tandas.value(3).toInt();
+        span.collapsed = tandas.value(4).toBool();
+        QSqlQuery members(m_database);
+        members.prepare(QStringLiteral(
+                "SELECT track_id FROM tangoq_list_tanda_track "
+                "WHERE tanda_id = :tanda_id ORDER BY member_index"));
+        members.bindValue(QStringLiteral(":tanda_id"),
+                span.id.toString(QUuid::WithoutBraces));
+        if (!members.exec()) {
+            qWarning() << "Cannot read the Auto DJ tandas:" << members.lastError().text();
+            return false;
+        }
+        while (members.next()) {
+            span.members.append(TrackId(members.value(0)));
+        }
+        pSpans->append(std::move(span));
+    }
+    return true;
+}
+
+void TandaQueueState::restore(const QVector<TrackId>& queue) {
+    m_queueSnapshot = queue;
+    m_spans.clear();
+
+    // The tandas live in the database. The first time, they are taken from
+    // the settings file, where TangoQ 1.0.3 kept them; that value is then
+    // left as it is, for a DJ who goes back to 1.0.3.
+    QVector<TandaSpan> candidates;
+    bool importFromSettings = false;
+    if (usesDatabase()) {
+        importFromSettings =
+                SettingsDAO(m_database).getValue(kImportedKey) != QStringLiteral("1");
+        if (!readDatabase(&candidates)) {
+            // E.g. the TangoQ tables do not exist: keep using the settings.
+            m_database = QSqlDatabase();
+            importFromSettings = false;
+            candidates = readSettings();
+        } else if (importFromSettings && candidates.isEmpty()) {
+            candidates = readSettings();
+        }
+    } else {
+        candidates = readSettings();
+    }
+
+    for (TandaSpan& span : candidates) {
+        if (span.id.isNull() || span.anchorPosition <= 0 || span.members.isEmpty() ||
+                std::any_of(span.members.cbegin(),
+                        span.members.cend(),
+                        [](TrackId trackId) { return !trackId.isValid(); })) {
             continue;
         }
 
@@ -185,6 +258,9 @@ void TandaQueueState::restore(const QVector<TrackId>& queue) {
     }
     sortSpans();
     save();
+    if (importFromSettings && usesDatabase()) {
+        SettingsDAO(m_database).setValue(kImportedKey, QStringLiteral("1"));
+    }
     emit spansChanged();
 }
 
@@ -608,6 +684,10 @@ void TandaQueueState::sortSpans() {
 }
 
 void TandaQueueState::save() {
+    if (usesDatabase()) {
+        saveToDatabase();
+        return;
+    }
     if (!m_pConfig) {
         return;
     }
@@ -631,4 +711,63 @@ void TandaQueueState::save() {
     root.insert(QStringLiteral("spans"), serializedSpans);
     m_pConfig->setValue(kTandaStateConfigKey,
             QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Compact)));
+}
+
+void TandaQueueState::saveToDatabase() {
+    // A savepoint works both on its own and inside a caller's transaction.
+    QSqlQuery(m_database).exec(QStringLiteral("SAVEPOINT tangoq_list_tandas"));
+    auto fail = [this](const QSqlQuery& query) {
+        qWarning() << "Cannot save the Auto DJ tandas:" << query.lastError().text();
+        QSqlQuery(m_database).exec(QStringLiteral("ROLLBACK TO tangoq_list_tandas"));
+        QSqlQuery(m_database).exec(QStringLiteral("RELEASE tangoq_list_tandas"));
+    };
+    QSqlQuery clearTracks(m_database);
+    clearTracks.prepare(QStringLiteral(
+            "DELETE FROM tangoq_list_tanda_track WHERE tanda_id IN ("
+            "SELECT id FROM tangoq_list_tanda WHERE playlist_id = :playlist_id)"));
+    clearTracks.bindValue(QStringLiteral(":playlist_id"), m_playlistId);
+    if (!clearTracks.exec()) {
+        fail(clearTracks);
+        return;
+    }
+    QSqlQuery clearTandas(m_database);
+    clearTandas.prepare(QStringLiteral(
+            "DELETE FROM tangoq_list_tanda WHERE playlist_id = :playlist_id"));
+    clearTandas.bindValue(QStringLiteral(":playlist_id"), m_playlistId);
+    if (!clearTandas.exec()) {
+        fail(clearTandas);
+        return;
+    }
+    for (const TandaSpan& span : std::as_const(m_spans)) {
+        const QString id = span.id.toString(QUuid::WithoutBraces);
+        QSqlQuery tanda(m_database);
+        tanda.prepare(QStringLiteral(
+                "INSERT INTO tangoq_list_tanda (id, playlist_id, type, name, "
+                "anchor_position, collapsed) VALUES (:id, :playlist_id, :type, "
+                ":name, :anchor, :collapsed)"));
+        tanda.bindValue(QStringLiteral(":id"), id);
+        tanda.bindValue(QStringLiteral(":playlist_id"), m_playlistId);
+        tanda.bindValue(QStringLiteral(":type"), static_cast<int>(span.type));
+        tanda.bindValue(QStringLiteral(":name"), span.name);
+        tanda.bindValue(QStringLiteral(":anchor"), span.anchorPosition);
+        tanda.bindValue(QStringLiteral(":collapsed"), span.collapsed ? 1 : 0);
+        if (!tanda.exec()) {
+            fail(tanda);
+            return;
+        }
+        for (int index = 0; index < span.members.size(); ++index) {
+            QSqlQuery member(m_database);
+            member.prepare(QStringLiteral(
+                    "INSERT INTO tangoq_list_tanda_track (tanda_id, "
+                    "member_index, track_id) VALUES (:tanda_id, :index, :track_id)"));
+            member.bindValue(QStringLiteral(":tanda_id"), id);
+            member.bindValue(QStringLiteral(":index"), index);
+            member.bindValue(QStringLiteral(":track_id"), span.members.at(index).toVariant());
+            if (!member.exec()) {
+                fail(member);
+                return;
+            }
+        }
+    }
+    QSqlQuery(m_database).exec(QStringLiteral("RELEASE tangoq_list_tandas"));
 }
