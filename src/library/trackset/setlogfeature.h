@@ -2,6 +2,7 @@
 
 #include <QDateTime>
 #include <QPointer>
+#include <QSqlDatabase>
 
 #include "library/autodj/tangoplay.h"
 #include "library/trackset/baseplaylistfeature.h"
@@ -35,6 +36,19 @@ class SetlogFeature : public BasePlaylistFeature {
     /// over from an old Mixxx profile to 1, so only empty sessions are
     /// deleted. Returns true if it changed the setting.
     static bool keepEveryHistorySession(const UserSettingsPointer& pConfig);
+
+    /// The History session to continue when TangoQ starts playing after a
+    /// restart, or kInvalidPlaylistId to start a new one. A session is
+    /// continued if its last play was less than an hour before nowUtc, it is
+    /// not locked, and it was not ended on purpose (see
+    /// markTangoSessionEnded()). So a crash or a quit in the middle of a
+    /// milonga does not split the night, whatever the time of day.
+    static int tangoSessionToContinue(
+            const QSqlDatabase& database, const QDateTime& nowUtc);
+
+    /// Records that the DJ ended this session on purpose ("Eject decks and
+    /// reset", or "Finish current and start new"), so it is not continued.
+    static void markTangoSessionEnded(const QSqlDatabase& database, int playlistId);
 
   public slots:
     void onRightClick(const QPoint& globalPos) override;

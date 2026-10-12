@@ -10,6 +10,8 @@
 #include <gtest/gtest.h>
 
 #include <QSignalSpy>
+#include <QSqlQuery>
+#include <QTimeZone>
 
 #include "library/dao/playlistdao.h"
 #include "library/library_prefs.h"
@@ -24,6 +26,31 @@ const QString kTrackLocationTest = QStringLiteral("id3-test-data/cover-test-png.
 
 class SetlogFeatureTest : public LibraryTest {
   protected:
+    QSqlDatabase database() const {
+        return internalCollection()->database();
+    }
+
+    // A History session whose only play was at lastPlayUtc.
+    int sessionPlayedAt(const QString& lastPlayUtc, const QString& created) {
+        const int id = SetlogFeature::createTangoSessionPlaylist(&playlistDao(),
+                QDateTime::fromString(lastPlayUtc, QStringLiteral("yyyy-MM-dd HH:mm:ss")));
+        QSqlQuery(database())
+                .exec(QStringLiteral("UPDATE Playlists SET date_created = '%1' "
+                                     "WHERE id = %2")
+                                .arg(created, QString::number(id)));
+        QSqlQuery(database()).exec(QStringLiteral(
+                "INSERT INTO PlaylistTracks (playlist_id, track_id, position, "
+                "pl_datetime_added) VALUES (%1, 1, 1, '%2')")
+                        .arg(QString::number(id), lastPlayUtc));
+        return id;
+    }
+
+    static QDateTime utc(const QString& time) {
+        const QDateTime parsed =
+                QDateTime::fromString(time, QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+        return QDateTime(parsed.date(), parsed.time(), QTimeZone::utc());
+    }
+
     PlaylistDAO& playlistDao() {
         return internalCollection()->getPlaylistDAO();
     }
@@ -34,6 +61,58 @@ class SetlogFeatureTest : public LibraryTest {
         return pTrack ? pTrack->getId() : TrackId();
     }
 };
+
+TEST_F(SetlogFeatureTest, ARestartWithinAnHourContinuesTheSession) {
+    const int session = sessionPlayedAt(
+            QStringLiteral("2026-10-11 03:40:00"), QStringLiteral("2026-10-11 01:00:00"));
+
+    EXPECT_EQ(session,
+            SetlogFeature::tangoSessionToContinue(
+                    database(), utc(QStringLiteral("2026-10-11 04:20:00"))));
+    // An hour or more later, it is another night.
+    EXPECT_EQ(kInvalidPlaylistId,
+            SetlogFeature::tangoSessionToContinue(
+                    database(), utc(QStringLiteral("2026-10-11 04:40:00"))));
+}
+
+TEST_F(SetlogFeatureTest, MidnightDoesNotEndTheNight) {
+    const int session = sessionPlayedAt(
+            QStringLiteral("2026-10-10 23:40:00"), QStringLiteral("2026-10-10 21:00:00"));
+
+    EXPECT_EQ(session,
+            SetlogFeature::tangoSessionToContinue(
+                    database(), utc(QStringLiteral("2026-10-11 00:20:00"))));
+}
+
+TEST_F(SetlogFeatureTest, ASessionEndedOnPurposeIsNotContinued) {
+    const int ended = sessionPlayedAt(
+            QStringLiteral("2026-10-11 03:40:00"), QStringLiteral("2026-10-11 01:00:00"));
+    SetlogFeature::markTangoSessionEnded(database(), ended);
+
+    EXPECT_EQ(kInvalidPlaylistId,
+            SetlogFeature::tangoSessionToContinue(
+                    database(), utc(QStringLiteral("2026-10-11 03:50:00"))));
+
+    // The ended session is deleted and its id reused: the new session is
+    // a different one, so it is continued.
+    playlistDao().deletePlaylist(ended);
+    const int reused = sessionPlayedAt(
+            QStringLiteral("2026-10-11 04:00:00"), QStringLiteral("2026-10-11 03:55:00"));
+    ASSERT_EQ(ended, reused);
+    EXPECT_EQ(reused,
+            SetlogFeature::tangoSessionToContinue(
+                    database(), utc(QStringLiteral("2026-10-11 04:10:00"))));
+}
+
+TEST_F(SetlogFeatureTest, ALockedSessionIsNotContinued) {
+    const int session = sessionPlayedAt(
+            QStringLiteral("2026-10-11 03:40:00"), QStringLiteral("2026-10-11 01:00:00"));
+    ASSERT_TRUE(playlistDao().setPlaylistLocked(session, true));
+
+    EXPECT_EQ(kInvalidPlaylistId,
+            SetlogFeature::tangoSessionToContinue(
+                    database(), utc(QStringLiteral("2026-10-11 03:50:00"))));
+}
 
 TEST_F(SetlogFeatureTest, ShortSessionsAreKept) {
     // A higher value from an old Mixxx profile would delete short History
