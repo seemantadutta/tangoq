@@ -2993,7 +2993,14 @@ void AutoDJProcessor::reanchorKeepQueueCursor() {
         rememberKeepQueueAnchorRow();
         return;
     }
-    DeckAttributes* pFromDeck = getFromDeck();
+    // During a Tanda Transition gap the outgoing deck has stopped and the
+    // waiting incoming deck is already flagged as the "from" deck. Its track
+    // has not started yet, so anchor on the outgoing track, as
+    // activeKeepQueuePosition() does. Otherwise a queue edit in the gap moves
+    // the cursor past the waiting track, and its start is never reported to
+    // History (#89).
+    DeckAttributes* pFromDeck =
+            isTandaGapPending() && m_pTandaFromDeck ? m_pTandaFromDeck : getFromDeck();
     if (pFromDeck) {
         // Primary anchor: the playing track sits just before the cursor.
         const int playingRow = keepQueueRowForTrack(
@@ -3073,6 +3080,12 @@ int AutoDJProcessor::keepQueueRowForTrackId(TrackId trackId, int rowGuess) {
 
 void AutoDJProcessor::maybeReloadIdleDeckForKeepQueue() {
     if (m_eState != ADJ_IDLE) {
+        return;
+    }
+    // In a Tanda Transition gap the stopped outgoing deck looks idle, but the
+    // waiting track is already loaded on the other deck. The end of the gap
+    // loads the next track on the outgoing deck (slotTandaGapElapsed()).
+    if (isTandaGapPending()) {
         return;
     }
     DeckAttributes* pFromDeck = getFromDeck();
