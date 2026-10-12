@@ -89,6 +89,9 @@ AutoDJFeature::AutoDJFeature(Library* pLibrary,
 
     m_pTandaQueueState =
             std::make_unique<TandaQueueState>(m_pConfig);
+    m_pTandaQueueState->attachDatabase(
+            pLibrary->trackCollectionManager()->internalCollection()->database(),
+            m_iAutoDJPlaylistId);
     m_pTandaQueueState->restore(
             m_playlistDao.getTrackIdsInPlaylistOrder(m_iAutoDJPlaylistId));
     m_pAutoDJProcessor->getTableModel()->setTandaQueueState(
