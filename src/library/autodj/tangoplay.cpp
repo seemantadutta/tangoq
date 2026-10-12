@@ -13,6 +13,7 @@
 
 #include "library/autodj/cortinaregistry.h"
 #include "library/autodj/performanceregistry.h"
+#include "library/autodj/playedtandas.h"
 #include "library/autodj/tandaqueuestate.h"
 #include "track/track.h"
 
@@ -96,6 +97,12 @@ bool save(const QSqlDatabase& database, int playlistId, const TangoPlay& play) {
         qWarning() << "Could not save the TangoQ play for track" << trackId
                    << insert.lastError().text();
         return false;
+    }
+    // Group the play into its played tanda. Should this fail, the play is
+    // still saved, and the repair at the next startup links it.
+    if (play.inTanda() && playedtandas::linkPlays(database, playlistId) < 0) {
+        qWarning() << "Could not link the TangoQ play for track" << trackId
+                   << "to its played tanda";
     }
     return true;
 }
