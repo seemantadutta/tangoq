@@ -2,10 +2,13 @@
 
 #include <QDateTime>
 #include <QMenu>
+#include <QSqlQuery>
 #include <QSqlTableModel>
+#include <QTimeZone>
 
 #include "control/controlobject.h"
 #include "library/autodj/playedtandas.h"
+#include "library/dao/settingsdao.h"
 #include "library/library.h"
 #include "library/library_prefs.h"
 #include "library/playlisttablemodel.h"
@@ -376,6 +379,9 @@ void SetlogFeature::slotGetNewPlaylist() {
     if (isTangoHistory()) {
         // The next track TangoQ plays opens the new session, named after the
         // time it starts.
+        markTangoSessionEnded(
+                m_pLibrary->trackCollectionManager()->internalCollection()->database(),
+                m_currentPlaylistId);
         closeTangoSession();
         return;
     }
@@ -715,6 +721,74 @@ bool SetlogFeature::keepEveryHistorySession(const UserSettingsPointer& pConfig) 
     return true;
 }
 
+namespace {
+
+// The session the DJ last ended on purpose, as "<id> <date_created>": ids are
+// reused, so the id alone could match a later session.
+const QString kEndedSessionKey = QStringLiteral("tangoq.history.ended_session");
+constexpr qint64 kContinueWithinSecs = 60 * 60;
+
+QString sessionKey(const QSqlDatabase& database, int playlistId) {
+    QSqlQuery query(database);
+    query.prepare(QStringLiteral("SELECT date_created FROM Playlists WHERE id = :id"));
+    query.bindValue(QStringLiteral(":id"), playlistId);
+    if (!query.exec() || !query.next()) {
+        return QString();
+    }
+    return QStringLiteral("%1 %2").arg(QString::number(playlistId),
+            query.value(0).toString());
+}
+
+} // namespace
+
+// static
+int SetlogFeature::tangoSessionToContinue(
+        const QSqlDatabase& database, const QDateTime& nowUtc) {
+    // The History session with the most recent play. Play times are UTC.
+    QSqlQuery query(database);
+    query.prepare(QStringLiteral(
+            "SELECT Playlists.id, Playlists.locked, "
+            "MAX(PlaylistTracks.pl_datetime_added) AS last_play "
+            "FROM Playlists JOIN PlaylistTracks "
+            "ON PlaylistTracks.playlist_id = Playlists.id "
+            "WHERE Playlists.hidden = :hidden "
+            "GROUP BY Playlists.id ORDER BY last_play DESC LIMIT 1"));
+    query.bindValue(QStringLiteral(":hidden"), static_cast<int>(PlaylistDAO::PLHT_SET_LOG));
+    if (!query.exec() || !query.next()) {
+        return kInvalidPlaylistId;
+    }
+    const int playlistId = query.value(0).toInt();
+    if (query.value(1).toBool()) {
+        return kInvalidPlaylistId;
+    }
+    const QDateTime parsed = QDateTime::fromString(
+            query.value(2).toString(), QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+    if (!parsed.isValid()) {
+        return kInvalidPlaylistId;
+    }
+    const QDateTime lastPlay(parsed.date(), parsed.time(), QTimeZone::utc());
+    const qint64 secs = lastPlay.secsTo(nowUtc);
+    if (secs < 0 || secs >= kContinueWithinSecs) {
+        return kInvalidPlaylistId;
+    }
+    const QString ended = SettingsDAO(database).getValue(kEndedSessionKey);
+    if (!ended.isEmpty() && ended == sessionKey(database, playlistId)) {
+        return kInvalidPlaylistId;
+    }
+    return playlistId;
+}
+
+// static
+void SetlogFeature::markTangoSessionEnded(const QSqlDatabase& database, int playlistId) {
+    if (playlistId == kInvalidPlaylistId) {
+        return;
+    }
+    const QString key = sessionKey(database, playlistId);
+    if (!key.isEmpty()) {
+        SettingsDAO(database).setValue(kEndedSessionKey, key);
+    }
+}
+
 // static
 int SetlogFeature::createTangoSessionPlaylist(
         PlaylistDAO* pPlaylistDao, const QDateTime& startTime) {
@@ -734,11 +808,17 @@ void SetlogFeature::slotTangoTrackStarted(const TangoPlay& play) {
     if (!pTrack || !isTangoHistory()) {
         return;
     }
-    // One session per TangoQ run: it opens with the first track TangoQ plays
-    // and stays open through stops and pause marks until the queue is reset.
+    // One session per night: it opens with the first track TangoQ plays and
+    // stays open through stops and pause marks until the queue is reset.
+    // After a restart in the middle of a milonga, the night's session goes on.
     if (m_currentPlaylistId == kInvalidPlaylistId) {
-        const int playlistId = createTangoSessionPlaylist(
-                &m_playlistDao, QDateTime::currentDateTime());
+        int playlistId = tangoSessionToContinue(
+                m_pLibrary->trackCollectionManager()->internalCollection()->database(),
+                QDateTime::currentDateTimeUtc());
+        if (playlistId == kInvalidPlaylistId) {
+            playlistId = createTangoSessionPlaylist(
+                    &m_playlistDao, QDateTime::currentDateTime());
+        }
         if (playlistId == kInvalidPlaylistId) {
             qWarning() << "Could not create the TangoQ history session";
             return;
@@ -767,6 +847,9 @@ void SetlogFeature::slotTangoTrackStarted(const TangoPlay& play) {
 
 void SetlogFeature::slotTangoSetReset() {
     if (isTangoHistory()) {
+        markTangoSessionEnded(
+                m_pLibrary->trackCollectionManager()->internalCollection()->database(),
+                m_currentPlaylistId);
         closeTangoSession();
     }
 }
