@@ -296,6 +296,25 @@ TEST_F(TangoPlayTest, OlderHistoryHasNoSavedPlays) {
     EXPECT_TRUE(tangoplay::load(database(), session).isEmpty());
 }
 
+TEST_F(TangoPlayTest, HistoryIsReadOnly) {
+    // History is the record of what was played: no removing, reordering or
+    // dropping tracks. A regular playlist keeps them.
+    const int session = newSession(QDateTime(QDate(2026, 10, 1), QTime(21, 0)));
+    const int playlist = playlistDao().createPlaylist(QStringLiteral("Tandas"));
+    ASSERT_NE(kInvalidPlaylistId, playlist);
+    PlaylistTableModel model(nullptr, trackCollectionManager(), "mixxx.db.model.setlog", true);
+
+    model.selectPlaylist(session);
+    EXPECT_FALSE(model.hasCapabilities(TrackModel::Capability::RemovePlaylist));
+    EXPECT_FALSE(model.hasCapabilities(TrackModel::Capability::Reorder));
+    EXPECT_FALSE(model.hasCapabilities(TrackModel::Capability::ReceiveDrops));
+    EXPECT_TRUE(model.hasCapabilities(TrackModel::Capability::LoadToDeck));
+
+    model.selectPlaylist(playlist);
+    EXPECT_TRUE(model.hasCapabilities(TrackModel::Capability::RemovePlaylist));
+    EXPECT_TRUE(model.hasCapabilities(TrackModel::Capability::Reorder));
+}
+
 TEST_F(TangoPlayTest, TheHistoryViewShowsHowEachRowWasPlayed) {
     const int session = newSession(QDateTime(QDate(2026, 9, 27), QTime(21, 0)));
     TangoPlay regular;
