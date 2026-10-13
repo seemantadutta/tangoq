@@ -135,6 +135,16 @@ class TandaQueueModel final : public QAbstractProxyModel, public TrackModel {
     bool updateTrackMood(Track* pTrack, const QString& mood) const override;
 #endif
 
+    /// Shows a list that cannot be edited, such as a History session, rather
+    /// than the Auto DJ queue. Rows are placed by their stored position, so
+    /// the list may be searched; it cannot be sorted, reordered or edited. A
+    /// track's category (cortina, performance) is the role it was played with,
+    /// and there are no queue checks.
+    void setReadOnly(bool readOnly);
+    bool isReadOnly() const {
+        return m_readOnly;
+    }
+
     // Rename support for the queue view's "Rename tanda..." action.
     // tandaLabel() is the editable label (custom name, or the auto type label);
     // tandaSummary() is the full "label - N track(s)" string shown collapsed.
@@ -192,4 +202,5 @@ class TandaQueueModel final : public QAbstractProxyModel, public TrackModel {
     QVector<VisibleRow> m_visibleRows;
     QVector<int> m_proxyRowBySourceRow;
     tandaqueuechecks::Result m_checks;
+    bool m_readOnly{false};
 };

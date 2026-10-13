@@ -389,6 +389,54 @@ TEST_F(PlayedTandasTest, APurgedTrackTakesItsPlaysAlong) {
     EXPECT_NE(0, tandaOf(kept));
 }
 
+TEST_F(PlayedTandasTest, HistoryShowsEachPlayedTandaAsASpan) {
+    const QString first = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const QString second = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const int session = newSession();
+    play(session, 9, QStringLiteral("20:55:00")); // a sound check
+    play(session, 1, QStringLiteral("21:00:00"), first, kTango, QStringLiteral("Di Sarli"));
+    play(session, 2, QStringLiteral("21:03:00"), first, kTango, QStringLiteral("Di Sarli"));
+    play(session, 8, QStringLiteral("21:06:00")); // a cortina
+    play(session, 3, QStringLiteral("21:07:00"), second, kVals, QStringLiteral("Canaro"));
+    ASSERT_EQ(3, playedtandas::linkPlays(db()));
+
+    const QVector<TandaSpan> spans = playedtandas::historySpans(db(), session, false);
+
+    ASSERT_EQ(2, spans.size());
+    EXPECT_EQ(2, spans.at(0).anchorPosition);
+    EXPECT_EQ(2, spans.at(0).members.size());
+    EXPECT_EQ(TandaType::Tango, spans.at(0).type);
+    EXPECT_EQ(QStringLiteral("Di Sarli"), spans.at(0).name);
+    EXPECT_FALSE(spans.at(0).collapsed);
+    EXPECT_EQ(5, spans.at(1).anchorPosition);
+    EXPECT_EQ(TandaType::Vals, spans.at(1).type);
+    // The same ids every time, so the view can keep its state.
+    const QVector<TandaSpan> again = playedtandas::historySpans(db(), session, true);
+    EXPECT_EQ(spans.at(0).id, again.at(0).id);
+    EXPECT_TRUE(again.at(0).collapsed);
+}
+
+TEST_F(PlayedTandasTest, ATandaInterruptedByAnotherTrackShowsAsTwoSpans) {
+    // A track marked as a cortina while inside its tanda was played between
+    // the tanda's tracks. The data keeps one played tanda; History shows two
+    // blocks with the same name.
+    const QString tanda = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const int session = newSession();
+    play(session, 1, QStringLiteral("21:00:00"), tanda, kTango, QStringLiteral("Di Sarli"));
+    play(session, 8, QStringLiteral("21:03:00"));
+    play(session, 2, QStringLiteral("21:04:00"), tanda, kTango, QStringLiteral("Di Sarli"));
+    ASSERT_EQ(2, playedtandas::linkPlays(db()));
+    ASSERT_EQ(1, count(QStringLiteral("SELECT COUNT(*) FROM tangoq_played_tanda")));
+
+    const QVector<TandaSpan> spans = playedtandas::historySpans(db(), session, false);
+
+    ASSERT_EQ(2, spans.size());
+    EXPECT_EQ(1, spans.at(0).anchorPosition);
+    EXPECT_EQ(3, spans.at(1).anchorPosition);
+    EXPECT_EQ(spans.at(0).name, spans.at(1).name);
+    EXPECT_NE(spans.at(0).id, spans.at(1).id);
+}
+
 TEST_F(PlayedTandasTest, TheLibraryIdIsCreatedOnceAndKept) {
     const QString id = playedtandas::libraryId(db());
 

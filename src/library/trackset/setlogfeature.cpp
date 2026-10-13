@@ -8,6 +8,9 @@
 
 #include "control/controlobject.h"
 #include "library/autodj/playedtandas.h"
+#include "library/autodj/tandacolorpalette.h"
+#include "library/autodj/tandaqueuemodel.h"
+#include "library/autodj/tandaqueuestate.h"
 #include "library/dao/settingsdao.h"
 #include "library/library.h"
 #include "library/library_prefs.h"
@@ -48,7 +51,15 @@ SetlogFeature::SetlogFeature(
           m_currentPlaylistId(kInvalidPlaylistId),
           m_yearNodeId(kInvalidPlaylistId),
           m_pLibrary(pLibrary),
-          m_pConfig(pConfig) {
+          m_pConfig(pConfig),
+          m_pHistoryTandaState(std::make_unique<TandaQueueState>(UserSettingsPointer())),
+          m_pHistoryTandaModel(new TandaQueueModel(m_pPlaylistTableModel,
+                  m_pHistoryTandaState.get(),
+                  nullptr,
+                  this,
+                  TandaColorPalette::shared(pConfig))),
+          m_showingTandas(false) {
+    m_pHistoryTandaModel->setReadOnly(true);
     keepEveryHistorySession(m_pConfig);
     // remove unneeded entries
     deleteAllUnlockedPlaylistsWithFewerTracks();
@@ -841,8 +852,47 @@ void SetlogFeature::slotTangoTrackStarted(const TangoPlay& play) {
         // The row may already be on screen: show how it was played.
         if (m_pPlaylistTableModel->getPlaylist() == m_currentPlaylistId) {
             m_pPlaylistTableModel->reloadTangoPlays();
+            refreshShownTandas();
         }
     }
+}
+
+QAbstractItemModel* SetlogFeature::modelForSession(int playlistId) {
+    m_showingTandas = false;
+    if (!isTangoHistory() || playlistId == m_yearNodeId) {
+        return m_pPlaylistTableModel;
+    }
+    const bool collapsed = m_pConfig->getValue(kHistoryTandasCollapsedConfigKey, false);
+    QVector<TandaSpan> spans = playedtandas::historySpans(
+            m_pLibrary->trackCollectionManager()->internalCollection()->database(),
+            playlistId,
+            collapsed);
+    if (spans.isEmpty()) {
+        return m_pPlaylistTableModel;
+    }
+    // Tandas only make sense in the order the tracks were played.
+    m_pPlaylistTableModel->sort(m_pPlaylistTableModel->fieldIndex(
+                                        ColumnCache::COLUMN_PLAYLISTTRACKSTABLE_POSITION),
+            Qt::AscendingOrder);
+    m_pHistoryTandaState->showSpans(
+            m_playlistDao.getTrackIdsInPlaylistOrder(playlistId), std::move(spans));
+    m_showingTandas = true;
+    return m_pHistoryTandaModel;
+}
+
+void SetlogFeature::refreshShownTandas() {
+    // Only while the session is shown with its tandas: switching the view
+    // here would pull the DJ away from what they are looking at.
+    if (!m_showingTandas) {
+        return;
+    }
+    const int playlistId = m_pPlaylistTableModel->getPlaylist();
+    const bool collapsed = m_pConfig->getValue(kHistoryTandasCollapsedConfigKey, false);
+    m_pHistoryTandaState->showSpans(m_playlistDao.getTrackIdsInPlaylistOrder(playlistId),
+            playedtandas::historySpans(
+                    m_pLibrary->trackCollectionManager()->internalCollection()->database(),
+                    playlistId,
+                    collapsed));
 }
 
 void SetlogFeature::slotTangoSetReset() {
@@ -976,7 +1026,7 @@ void SetlogFeature::activateChild(const QModelIndex& index) {
     m_lastRightClickedIndex = QModelIndex();
     emit saveModelState();
     m_pPlaylistTableModel->selectPlaylist(playlistId);
-    emit showTrackModel(m_pPlaylistTableModel);
+    emit showTrackModel(modelForSession(playlistId));
     if (playlistId == m_yearNodeId) {
         // Disable search and cover art for YEAR items
         emit disableSearch();
@@ -997,7 +1047,7 @@ void SetlogFeature::activatePlaylist(int playlistId) {
     }
     emit saveModelState();
     m_pPlaylistTableModel->selectPlaylist(playlistId);
-    emit showTrackModel(m_pPlaylistTableModel);
+    emit showTrackModel(modelForSession(playlistId));
     // Update sidebar selection only if this is a child, incl. current playlist
     // and YEAR nodes.
     // indexFromPlaylistId() can't be used because, in case the root item was

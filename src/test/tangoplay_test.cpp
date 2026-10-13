@@ -16,6 +16,8 @@
 #include "control/controlpotmeter.h"
 #include "library/autodj/cortinaregistry.h"
 #include "library/autodj/performanceregistry.h"
+#include "library/autodj/playedtandas.h"
+#include "library/autodj/tandaqueuemodel.h"
 #include "library/autodj/tandaqueuestate.h"
 #include "library/dao/playlistdao.h"
 #include "library/playlisttablemodel.h"
@@ -313,6 +315,52 @@ TEST_F(TangoPlayTest, HistoryIsReadOnly) {
     model.selectPlaylist(playlist);
     EXPECT_TRUE(model.hasCapabilities(TrackModel::Capability::RemovePlaylist));
     EXPECT_TRUE(model.hasCapabilities(TrackModel::Capability::Reorder));
+}
+
+TEST_F(TangoPlayTest, HistoryShowsItsTandasReadOnly) {
+    // A tanda of one track, then a cortina. The cortina mark is gone since,
+    // but History shows the track as it was played.
+    const int session = newSession(QDateTime(QDate(2026, 10, 10), QTime(21, 0)));
+    TangoPlay tanda;
+    tanda.track = m_pFirst;
+    tanda.tandaId = QUuid::createUuid();
+    tanda.tandaType = static_cast<int>(TandaType::Vals);
+    tanda.tandaName = QStringLiteral("Canaro valses");
+    logPlay(session, tanda);
+    TangoPlay cortina;
+    cortina.track = m_pSecond;
+    cortina.role = TangoPlayRole::Cortina;
+    logPlay(session, cortina);
+
+    PlaylistTableModel history(nullptr, trackCollectionManager(), "mixxx.db.model.setlog", true);
+    history.selectPlaylist(session);
+    history.select();
+    TandaQueueState state{UserSettingsPointer()};
+    TandaQueueModel model(&history, &state);
+    model.setReadOnly(true);
+    state.showSpans(playlistDao().getTrackIdsInPlaylistOrder(session),
+            playedtandas::historySpans(database(), session, false));
+
+    // A header, its track, then the cortina outside any tanda.
+    ASSERT_EQ(3, model.rowCount());
+    EXPECT_TRUE(model.isHeaderRow(0));
+    EXPECT_FALSE(model.isHeaderRow(1));
+    EXPECT_FALSE(model.isHeaderRow(2));
+    EXPECT_TRUE(model.tandaIdForRow(2).isNull());
+    const int typeColumn = model.columnCount() - 1;
+    EXPECT_EQ(QStringLiteral("c"), model.index(2, typeColumn).data().toString());
+
+    // Nothing can be sorted, moved, dropped or removed.
+    EXPECT_FALSE(model.hasCapabilities(TrackModel::Capability::Sorting));
+    EXPECT_FALSE(model.hasCapabilities(TrackModel::Capability::Reorder));
+    EXPECT_FALSE(model.hasCapabilities(TrackModel::Capability::ReceiveDrops));
+    EXPECT_FALSE(model.hasCapabilities(TrackModel::Capability::RemovePlaylist));
+    EXPECT_TRUE(model.hasCapabilities(TrackModel::Capability::LoadToDeck));
+
+    // Collapsed, the tanda is one line.
+    state.showSpans(playlistDao().getTrackIdsInPlaylistOrder(session),
+            playedtandas::historySpans(database(), session, true));
+    EXPECT_EQ(2, model.rowCount());
 }
 
 TEST_F(TangoPlayTest, TheHistoryViewShowsHowEachRowWasPlayed) {
