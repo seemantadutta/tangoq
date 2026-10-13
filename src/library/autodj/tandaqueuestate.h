@@ -60,6 +60,9 @@ class TandaQueueState : public QObject {
     /// database attached, the first restore takes the tandas TangoQ 1.0.3
     /// kept in the settings file.
     void restore(const QVector<TrackId>& queue);
+    /// Shows these spans over a list that is not edited here, such as a
+    /// History session. Nothing is saved.
+    void showSpans(const QVector<TrackId>& list, QVector<TandaSpan> spans);
     /// Reconciles an ordinary (not an explicit whole-tanda move) queue edit.
     void reconcileQueue(const QVector<TrackId>& queue);
 

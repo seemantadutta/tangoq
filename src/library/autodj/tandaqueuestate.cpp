@@ -264,6 +264,13 @@ void TandaQueueState::restore(const QVector<TrackId>& queue) {
     emit spansChanged();
 }
 
+void TandaQueueState::showSpans(const QVector<TrackId>& list, QVector<TandaSpan> spans) {
+    m_queueSnapshot = list;
+    m_spans = std::move(spans);
+    sortSpans();
+    emit spansChanged();
+}
+
 void TandaQueueState::reconcileQueue(const QVector<TrackId>& queue) {
     if (queue == m_queueSnapshot) {
         m_preserveUnchangedSpansOnNextReconcile = false;

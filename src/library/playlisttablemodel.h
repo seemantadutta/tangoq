@@ -50,13 +50,13 @@ class PlaylistTableModel final : public TrackSetTableModel {
     /// History: re-reads how each row was played, e.g. after TangoQ saved the
     /// play for a row it just logged.
     void reloadTangoPlays();
+    /// History: the role this row was played with, if TangoQ saved its play.
+    /// Public so the History tanda view can show it.
+    std::optional<TangoPlayRole> playedTangoRole(const QModelIndex& index) const override;
 
     /// The PlaylistTracks row id, which a queue entry keeps through every edit.
     int stableRowId(int row) const override;
     int rowForStableRowId(int rowId) const override;
-
-  protected:
-    std::optional<TangoPlayRole> playedTangoRole(const QModelIndex& index) const override;
 
   private slots:
     void playlistsChanged(const QSet<int>& playlistIds);

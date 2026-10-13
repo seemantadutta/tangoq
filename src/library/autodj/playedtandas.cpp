@@ -373,6 +373,56 @@ RepairResult repair(const QSqlDatabase& database) {
     return result;
 }
 
+QVector<TandaSpan> historySpans(const QSqlDatabase& database, int playlistId, bool collapsed) {
+    QVector<TandaSpan> spans;
+    QSqlQuery query(database);
+    query.prepare(QStringLiteral(
+            "SELECT PlaylistTracks.position, PlaylistTracks.track_id, "
+            "tangoq_play.played_tanda_id, tangoq_played_tanda.type, "
+            "tangoq_played_tanda.name FROM PlaylistTracks "
+            "LEFT JOIN tangoq_play ON tangoq_play.playlist_id = "
+            "PlaylistTracks.playlist_id AND tangoq_play.track_id = "
+            "PlaylistTracks.track_id AND tangoq_play.played_at = "
+            "PlaylistTracks.pl_datetime_added "
+            "LEFT JOIN tangoq_played_tanda ON tangoq_played_tanda.id = "
+            "tangoq_play.played_tanda_id "
+            "WHERE PlaylistTracks.playlist_id = :playlist_id "
+            "ORDER BY PlaylistTracks.position"));
+    query.bindValue(QStringLiteral(":playlist_id"), playlistId);
+    if (!exec(query, "reading the tandas of a session")) {
+        return spans;
+    }
+    // Ids in a namespace of their own, from the played tanda and its run.
+    static const QUuid kNamespace(QStringLiteral("{6d1f3b52-5c4a-4f0e-9a51-0f3d2e8c7b10}"));
+    qint64 runTanda = 0;
+    int lastPosition = 0;
+    while (query.next()) {
+        const int position = query.value(0).toInt();
+        const qint64 playedTanda = query.value(2).isNull() ? 0 : query.value(2).toLongLong();
+        if (playedTanda != 0 && playedTanda == runTanda && position == lastPosition + 1) {
+            spans.last().members.append(TrackId(query.value(1)));
+        } else if (playedTanda != 0) {
+            TandaSpan span;
+            span.id = QUuid::createUuidV5(kNamespace,
+                    QStringLiteral("%1:%2").arg(QString::number(playedTanda),
+                            QString::number(position)));
+            const int type = query.value(3).toInt();
+            span.type = type >= static_cast<int>(TandaType::Tango) &&
+                            type <= static_cast<int>(TandaType::NuevoAlternative)
+                    ? static_cast<TandaType>(type)
+                    : TandaType::Tango;
+            span.name = query.value(4).toString();
+            span.anchorPosition = position;
+            span.collapsed = collapsed;
+            span.members.append(TrackId(query.value(1)));
+            spans.append(std::move(span));
+        }
+        runTanda = playedTanda;
+        lastPosition = position;
+    }
+    return spans;
+}
+
 QString libraryId(const QSqlDatabase& database) {
     const SettingsDAO settings(database);
     QString id = settings.getValue(kLibraryIdKey);

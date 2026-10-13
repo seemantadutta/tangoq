@@ -11,6 +11,9 @@
 #include <QString>
 #include <QStringList>
 #include <QVariantList>
+#include <QVector>
+
+#include "library/autodj/tandaqueuestate.h"
 
 /// Tandas as they were played, and the consistency of the play records.
 ///
@@ -84,6 +87,13 @@ int mergeSplitTandas(const QSqlDatabase& database, int playlistId);
 /// were removed with them, and the played tandas left empty. Track ids are
 /// given as their database values. Returns false on a database error.
 bool removeTrackPlays(const QSqlDatabase& database, const QVariantList& trackIds);
+
+/// The played tandas of a History session as spans for the tanda view, by
+/// History position. A played tanda whose tracks are not next to each other
+/// (a track of no tanda between them) shows as one span per run, with the
+/// same name and type. Span ids are derived from the played tanda and the run,
+/// so they stay the same when the session is shown again.
+QVector<TandaSpan> historySpans(const QSqlDatabase& database, int playlistId, bool collapsed);
 
 /// This library's id: a UUID created once and kept in the settings table, so
 /// data copied out of the library (a gig) can tell which library its track

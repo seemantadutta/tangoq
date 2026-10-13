@@ -3,6 +3,7 @@
 #include <QDateTime>
 #include <QPointer>
 #include <QSqlDatabase>
+#include <memory>
 
 #include "library/autodj/tangoplay.h"
 #include "library/trackset/baseplaylistfeature.h"
@@ -10,6 +11,8 @@
 
 class Library;
 class QAction;
+class TandaQueueModel;
+class TandaQueueState;
 
 class SetlogFeature : public BasePlaylistFeature {
     Q_OBJECT
@@ -85,6 +88,11 @@ class SetlogFeature : public BasePlaylistFeature {
     // TangoQ history replaces the stock logging rule; see slotTangoTrackStarted().
     bool isTangoHistory() const;
     void closeTangoSession();
+    // The model to show for a History session: with its tandas, as they
+    // were played, or the plain list when it has none.
+    QAbstractItemModel* modelForSession(int playlistId);
+    // Updates the shown tandas after a play was logged to the shown session.
+    void refreshShownTandas();
     void lockOrUnlockAllChildPlaylists(bool lock);
     QString getRootViewHtml() const override;
 
@@ -100,4 +108,8 @@ class SetlogFeature : public BasePlaylistFeature {
     int m_yearNodeId;
     Library* m_pLibrary;
     UserSettingsPointer m_pConfig;
+    // A History session with its tandas: read-only, over m_pPlaylistTableModel.
+    std::unique_ptr<TandaQueueState> m_pHistoryTandaState;
+    TandaQueueModel* m_pHistoryTandaModel;
+    bool m_showingTandas;
 };

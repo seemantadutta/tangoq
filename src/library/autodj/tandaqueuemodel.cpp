@@ -25,6 +25,7 @@
 #include "library/autodj/performanceregistry.h"
 #include "library/autodj/tandacolorpalette.h"
 #include "library/autodj/tandaqueuestate.h"
+#include "library/autodj/tangoplay.h"
 #include "library/dao/trackschema.h"
 #include "library/playlisttablemodel.h"
 #include "moc_tandaqueuemodel.cpp"
@@ -273,11 +274,24 @@ QVariant TandaQueueModel::data(const QModelIndex& proxyIndex, int role) const {
         }
         const TrackId trackId = m_pPlaylistModel->getTrackId(
                 m_pPlaylistModel->index(pRow->sourceRow, 0));
+        // A read-only list (History) shows the role each track was played
+        // with; the queue shows the current marks.
+        bool cortina = false;
+        bool performance = false;
+        if (m_readOnly) {
+            const std::optional<TangoPlayRole> played = m_pPlaylistModel->playedTangoRole(
+                    m_pPlaylistModel->index(pRow->sourceRow, 0));
+            cortina = played == TangoPlayRole::Cortina;
+            performance = played == TangoPlayRole::Performance;
+        } else {
+            cortina = CortinaRegistry::instance().contains(trackId);
+            performance = !cortina && PerformanceRegistry::instance().contains(trackId);
+        }
         QColor background;
         if (m_pColorPalette->colorCodingEnabled()) {
-            if (CortinaRegistry::instance().contains(trackId)) {
+            if (cortina) {
                 background = m_pColorPalette->base(TandaColorCategory::Cortina);
-            } else if (PerformanceRegistry::instance().contains(trackId)) {
+            } else if (performance) {
                 background = m_pColorPalette->base(TandaColorCategory::Performance);
             }
         }
@@ -305,11 +319,11 @@ QVariant TandaQueueModel::data(const QModelIndex& proxyIndex, int role) const {
                 return QStringLiteral("!");
             }
             if (role == Qt::DisplayRole) {
-                if (m_pPlaylistModel->showCortinaMarks()) {
-                    if (CortinaRegistry::instance().contains(trackId)) {
+                if (m_pPlaylistModel->showCortinaMarks() || m_readOnly) {
+                    if (cortina) {
                         return QStringLiteral("c");
                     }
-                    if (PerformanceRegistry::instance().contains(trackId)) {
+                    if (performance) {
                         return QStringLiteral("p");
                     }
                 }
@@ -371,6 +385,9 @@ QVariant TandaQueueModel::data(const QModelIndex& proxyIndex, int role) const {
                         pSpan->collapsed ? tr("collapsed") : tr("expanded"));
     }
     if (role == Qt::ToolTipRole) {
+        if (m_readOnly) {
+            return tandaSummary(pRow->tandaId);
+        }
         return QStringLiteral("%1\n%2")
                 .arg(tandaSummary(pRow->tandaId),
                         pSpan->collapsed ? tr("Click to expand") : tr("Click to collapse"));
@@ -707,7 +724,22 @@ QAbstractItemDelegate* TandaQueueModel::delegateForColumn(
 }
 
 TrackModel::Capabilities TandaQueueModel::getCapabilities() const {
-    return m_pPlaylistModel->getCapabilities();
+    TrackModel::Capabilities caps = m_pPlaylistModel->getCapabilities();
+    if (m_readOnly) {
+        // Rows are placed by position, so sorting would break up the tandas.
+        caps &= ~(Capability::ReceiveDrops | Capability::Reorder | Capability::Hide |
+                Capability::Remove | Capability::RemoveCrate | Capability::Sorting);
+        caps.setFlag(Capability::RemovePlaylist, false);
+    }
+    return caps;
+}
+
+void TandaQueueModel::setReadOnly(bool readOnly) {
+    if (m_readOnly == readOnly) {
+        return;
+    }
+    m_readOnly = readOnly;
+    rebuild();
 }
 
 QString TandaQueueModel::getModelSetting(const QString& name) {
@@ -810,6 +842,34 @@ void TandaQueueModel::rebuild() {
     m_visibleRows.clear();
     m_proxyRowBySourceRow.fill(-1, m_pPlaylistModel->rowCount());
 
+    if (m_readOnly) {
+        // Place rows by their stored position, so a search that hides some
+        // rows still shows the others under their tanda. The list is shown in
+        // position order (see SetlogFeature).
+        const int positionColumn =
+                m_pPlaylistModel->fieldIndex(PLAYLISTTRACKSTABLE_POSITION);
+        QUuid currentTanda;
+        for (int sourceRow = 0; sourceRow < m_pPlaylistModel->rowCount(); ++sourceRow) {
+            const int position = positionColumn >= 0
+                    ? m_pPlaylistModel->index(sourceRow, positionColumn).data().toInt()
+                    : sourceRow + 1;
+            const TandaSpan* pSpan = m_pState->spanAtPosition(position);
+            const QUuid tandaId = pSpan ? pSpan->id : QUuid();
+            if (pSpan && tandaId != currentTanda) {
+                m_visibleRows.append({RowKind::TandaHeader, -1, tandaId});
+            }
+            currentTanda = tandaId;
+            if (pSpan && pSpan->collapsed) {
+                continue;
+            }
+            m_proxyRowBySourceRow[sourceRow] = m_visibleRows.size();
+            m_visibleRows.append({RowKind::Track, sourceRow, tandaId});
+        }
+        m_checks = {};
+        endResetModel();
+        return;
+    }
+
     int sourceRow = 0;
     while (sourceRow < m_pPlaylistModel->rowCount()) {
         const int position = sourceRow + 1;
@@ -850,6 +910,9 @@ QString TandaQueueModel::genreForSourceRow(int sourceRow) const {
 }
 
 bool TandaQueueModel::recomputeChecks() {
+    if (m_readOnly) {
+        return false;
+    }
     QVector<tandaqueuechecks::Row> rows;
     rows.reserve(m_pPlaylistModel->rowCount());
     for (int sourceRow = 0; sourceRow < m_pPlaylistModel->rowCount(); ++sourceRow) {

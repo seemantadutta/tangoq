@@ -16,6 +16,7 @@
 #include "control/controlobject.h"
 #include "control/controlproxy.h"
 #include "library/autodj/tandacolorpalette.h"
+#include "library/library_prefs.h"
 #include "moc_dlgprefautodj.cpp"
 
 namespace {
@@ -200,6 +201,9 @@ DlgPrefAutoDJ::DlgPrefAutoDJ(QWidget* pParent,
             &QCheckBox::toggled,
             this,
             &DlgPrefAutoDJ::slotSetShowFadeEnvelope);
+
+    HistoryTandasCollapsedCheckBox->setChecked(m_pConfig->getValue(
+            mixxx::library::prefs::kHistoryTandasCollapsedConfigKey, false));
 
     updateCortinaHoldLabel();
     updateCortinaFadeEnabled();
@@ -449,6 +453,8 @@ void DlgPrefAutoDJ::slotUpdate() {
 }
 
 void DlgPrefAutoDJ::slotApply() {
+    m_pConfig->setValue(mixxx::library::prefs::kHistoryTandasCollapsedConfigKey,
+            HistoryTandasCollapsedCheckBox->isChecked());
     // Copy from Buffer to actual values
     //  Route cortina length through the live control so the AutoDJProcessor
     //  persists it to [Auto DJ],CortinaLength and the cockpit readout updates
@@ -525,6 +531,8 @@ void DlgPrefAutoDJ::slotCancel() {
     ShowFadeEnvelopeCheckBox->setChecked(showFadeEnvelope);
     m_pConfig->setValue(ConfigKey("[Auto DJ]", "ShowFadeEnvelopeBuff"),
             showFadeEnvelope ? 1 : 0);
+    HistoryTandasCollapsedCheckBox->setChecked(m_pConfig->getValue(
+            mixxx::library::prefs::kHistoryTandasCollapsedConfigKey, false));
 
     updateCortinaHoldLabel();
     updateCortinaFadeEnabled();
@@ -585,6 +593,8 @@ void DlgPrefAutoDJ::slotResetToDefaults() {
 
     ShowFadeEnvelopeCheckBox->setChecked(true);
     m_pConfig->setValue(ConfigKey("[Auto DJ]", "ShowFadeEnvelopeBuff"), 1);
+
+    HistoryTandasCollapsedCheckBox->setChecked(false);
 
     updateCortinaHoldLabel();
     updateCortinaFadeEnabled();

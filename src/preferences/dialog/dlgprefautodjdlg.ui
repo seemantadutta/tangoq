@@ -280,6 +280,26 @@
    </item>
 
    <item>
+    <widget class="QGroupBox" name="HistoryOptions">
+     <property name="title">
+      <string>History</string>
+     </property>
+     <layout class="QVBoxLayout" name="HistoryLayout">
+      <item>
+       <widget class="QCheckBox" name="HistoryTandasCollapsedCheckBox">
+        <property name="toolTip">
+         <string>History shows each session with its tandas, as they were played. Tick this to show the tandas collapsed to one line each, rather than with all their tracks. Applies the next time a session is opened.</string>
+        </property>
+        <property name="text">
+         <string>Show tandas collapsed in History</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+
+   <item>
     <widget class="QGroupBox" name="RequeueOptions">
       <property name="title">
        <string>Re-queue Tracks</string>
