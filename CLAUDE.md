@@ -39,8 +39,6 @@ to close it; once it relinks, *tell them it is ready* rather than starting it.
 edits need an **app restart, not a rebuild** — say so instead of asking for a
 build. (`build/res` holds only shaders.)
 
-
-
 ## Build and test
 
 Configured with Ninja, `RelWithDebInfo`, in `build/`:
@@ -106,10 +104,10 @@ dialogs and painting are manual-only.
 minutes by a test or by instrumenting, after hours of reading. Write the failing
 test first, and trace a value to its *use*, not its assignment.
 
-The feature set was frozen for the 1.0.2 early-access soft start on
-**2026-07-26**, and the project is in a hardening phase. Default to deferring a
-new feature idea and capturing it in `ROADMAP.md` rather than building it,
-unless the user says otherwise.
+The project is in active development toward 1.0.4. Product planning is kept
+outside this repository, and the user brings the relevant plan into the
+session. Do not add new plans or feature ideas to `ROADMAP.md`. When a new idea
+comes up mid-task, raise it with the user rather than building it unasked.
 
 ## Domain context
 
@@ -156,8 +154,8 @@ behaviour; `[AutoDJ],keep_queue_off` is its inverse, which exists because a skin
 
 ## Where things are written down
 
-- `ROADMAP.md` — the fork's roadmap: completed work, planned features, known
-  issues, and long-term ideas.
+- `ROADMAP.md` — a public record of shipped work and known issues. It is not
+  where new plans go.
 - `RELEASE_NOTES.md`, `INSTALL.md` — user-facing, for non-technical DJs.
 - `docs/release-1.0.2-checklist.md` — packaged-build release gate.
 - `docs/tangoq-playback-behavior.md` — current playback behavior contracts.
