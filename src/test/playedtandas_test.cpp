@@ -400,7 +400,7 @@ TEST_F(PlayedTandasTest, HistoryShowsEachPlayedTandaAsASpan) {
     play(session, 3, QStringLiteral("21:07:00"), second, kVals, QStringLiteral("Canaro"));
     ASSERT_EQ(3, playedtandas::linkPlays(db()));
 
-    const QVector<TandaSpan> spans = playedtandas::historySpans(db(), session, false);
+    const QVector<TandaSpan> spans = playedtandas::historySpans(db(), session);
 
     ASSERT_EQ(2, spans.size());
     EXPECT_EQ(2, spans.at(0).anchorPosition);
@@ -411,9 +411,8 @@ TEST_F(PlayedTandasTest, HistoryShowsEachPlayedTandaAsASpan) {
     EXPECT_EQ(5, spans.at(1).anchorPosition);
     EXPECT_EQ(TandaType::Vals, spans.at(1).type);
     // The same ids every time, so the view can keep its state.
-    const QVector<TandaSpan> again = playedtandas::historySpans(db(), session, true);
+    const QVector<TandaSpan> again = playedtandas::historySpans(db(), session);
     EXPECT_EQ(spans.at(0).id, again.at(0).id);
-    EXPECT_TRUE(again.at(0).collapsed);
 }
 
 TEST_F(PlayedTandasTest, ATandaInterruptedByAnotherTrackShowsAsTwoSpans) {
@@ -428,13 +427,23 @@ TEST_F(PlayedTandasTest, ATandaInterruptedByAnotherTrackShowsAsTwoSpans) {
     ASSERT_EQ(2, playedtandas::linkPlays(db()));
     ASSERT_EQ(1, count(QStringLiteral("SELECT COUNT(*) FROM tangoq_played_tanda")));
 
-    const QVector<TandaSpan> spans = playedtandas::historySpans(db(), session, false);
+    const QVector<TandaSpan> spans = playedtandas::historySpans(db(), session);
 
     ASSERT_EQ(2, spans.size());
     EXPECT_EQ(1, spans.at(0).anchorPosition);
     EXPECT_EQ(3, spans.at(1).anchorPosition);
     EXPECT_EQ(spans.at(0).name, spans.at(1).name);
     EXPECT_NE(spans.at(0).id, spans.at(1).id);
+
+    // They are one played tanda, and collapse together.
+    TandaQueueState state{UserSettingsPointer()};
+    state.showSpans({}, spans);
+    ASSERT_TRUE(state.setCollapsed(spans.at(1).id, true));
+    playedtandas::saveCollapsed(db(), &state, spans.at(1).id, true);
+    EXPECT_TRUE(state.spanById(spans.at(0).id)->collapsed);
+    const QVector<TandaSpan> saved = playedtandas::historySpans(db(), session);
+    EXPECT_TRUE(saved.at(0).collapsed);
+    EXPECT_TRUE(saved.at(1).collapsed);
 }
 
 TEST_F(PlayedTandasTest, TheLibraryIdIsCreatedOnceAndKept) {

@@ -373,13 +373,14 @@ RepairResult repair(const QSqlDatabase& database) {
     return result;
 }
 
-QVector<TandaSpan> historySpans(const QSqlDatabase& database, int playlistId, bool collapsed) {
+QVector<TandaSpan> historySpans(const QSqlDatabase& database, int playlistId) {
     QVector<TandaSpan> spans;
     QSqlQuery query(database);
     query.prepare(QStringLiteral(
             "SELECT PlaylistTracks.position, PlaylistTracks.track_id, "
             "tangoq_play.played_tanda_id, tangoq_played_tanda.type, "
-            "tangoq_played_tanda.name FROM PlaylistTracks "
+            "tangoq_played_tanda.name, tangoq_played_tanda.collapsed "
+            "FROM PlaylistTracks "
             "LEFT JOIN tangoq_play ON tangoq_play.playlist_id = "
             "PlaylistTracks.playlist_id AND tangoq_play.track_id = "
             "PlaylistTracks.track_id AND tangoq_play.played_at = "
@@ -413,7 +414,8 @@ QVector<TandaSpan> historySpans(const QSqlDatabase& database, int playlistId, bo
                     : TandaType::Tango;
             span.name = query.value(4).toString();
             span.anchorPosition = position;
-            span.collapsed = collapsed;
+            span.collapsed = query.value(5).toBool();
+            span.playedTandaId = playedTanda;
             span.members.append(TrackId(query.value(1)));
             spans.append(std::move(span));
         }
@@ -421,6 +423,29 @@ QVector<TandaSpan> historySpans(const QSqlDatabase& database, int playlistId, bo
         lastPosition = position;
     }
     return spans;
+}
+
+void saveCollapsed(const QSqlDatabase& database,
+        TandaQueueState* pState,
+        const QUuid& spanId,
+        bool collapsed) {
+    const TandaSpan* pSpan = pState->spanById(spanId);
+    if (!pSpan || pSpan->playedTandaId == 0) {
+        return;
+    }
+    const qint64 playedTandaId = pSpan->playedTandaId;
+    QSqlQuery query(database);
+    query.prepare(QStringLiteral(
+            "UPDATE tangoq_played_tanda SET collapsed = :collapsed WHERE id = :id"));
+    query.bindValue(QStringLiteral(":collapsed"), collapsed ? 1 : 0);
+    query.bindValue(QStringLiteral(":id"), playedTandaId);
+    exec(query, "saving whether a tanda is collapsed");
+    const QVector<TandaSpan> spans = pState->spans();
+    for (const TandaSpan& span : spans) {
+        if (span.playedTandaId == playedTandaId) {
+            pState->setCollapsed(span.id, collapsed);
+        }
+    }
 }
 
 QString libraryId(const QSqlDatabase& database) {

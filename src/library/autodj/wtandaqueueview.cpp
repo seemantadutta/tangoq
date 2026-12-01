@@ -8,8 +8,6 @@
 #include "library/autodj/wtandaqueueview.h"
 
 #include <QAction>
-#include <QBrush>
-#include <QContextMenuEvent>
 #include <QDrag>
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
@@ -25,7 +23,6 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
-#include <QScrollBar>
 #include <QSet>
 #include <algorithm>
 #include <utility>
@@ -45,7 +42,6 @@
 namespace {
 
 const char* kTandaHeaderMimeType = "application/x-mixxx-tanda-header";
-constexpr int kDisclosureHitWidth = 24;
 constexpr int kProgressPipDiameter = 8;
 constexpr int kProgressPipGap = 5;
 
@@ -54,16 +50,6 @@ QUuid tandaIdFromMimeData(const QMimeData* pMimeData) {
         return {};
     }
     return QUuid(QString::fromUtf8(pMimeData->data(kTandaHeaderMimeType)));
-}
-
-QColor colorFromForegroundRole(const QVariant& foreground, const QColor& fallback) {
-    if (foreground.canConvert<QBrush>()) {
-        return foreground.value<QBrush>().color();
-    }
-    if (foreground.canConvert<QColor>()) {
-        return foreground.value<QColor>();
-    }
-    return fallback;
 }
 
 void drawProgressPip(
@@ -93,7 +79,7 @@ WTandaQueueView::WTandaQueueView(QWidget* pParent,
         Library* pLibrary,
         double backgroundColorOpacity,
         AutoDJFeature* pAutoDJFeature)
-        : WTrackTableView(pParent,
+        : WTandaView(pParent,
                   std::move(pConfig),
                   pLibrary,
                   backgroundColorOpacity),
@@ -175,74 +161,6 @@ WTandaQueueView::WTandaQueueView(QWidget* pParent,
     });
 }
 
-void WTandaQueueView::scrollTo(const QModelIndex& index, ScrollHint hint) {
-    // The Title column is usually wider than the docked panel. Qt then aligns
-    // the current cell's left edge with the viewport, which pushes the #,
-    // Preview and Item Type columns out of sight on every click. The queue is
-    // navigated by row, so scroll vertically only and keep the column offset.
-    const int horizontalPosition = horizontalScrollBar()->value();
-    WTrackTableView::scrollTo(index, hint);
-    horizontalScrollBar()->setValue(horizontalPosition);
-}
-
-void WTandaQueueView::contextMenuEvent(QContextMenuEvent* pEvent) {
-    TandaQueueModel* pModel = tandaModel();
-    const QModelIndex clicked = indexAt(pEvent->pos());
-    const int row = rowAt(pEvent->pos().y());
-    if (!pModel || row < 0) {
-        WTrackTableView::contextMenuEvent(pEvent);
-        return;
-    }
-
-    if (pModel->isHeaderRow(row)) {
-        const QModelIndex headerIndex = pModel->index(row,
-                clicked.isValid() ? clicked.column() : pModel->summaryColumn());
-        if (!selectionModel()->isRowSelected(row, QModelIndex())) {
-            selectionModel()->clearSelection();
-            selectionModel()->select(headerIndex,
-                    QItemSelectionModel::Select | QItemSelectionModel::Rows);
-            setCurrentIndex(headerIndex);
-        }
-        pEvent->accept();
-        showTandaHeaderMenu(
-                pEvent->globalPos(), pModel->tandaIdForRow(row));
-        return;
-    }
-
-    WTrackTableView::contextMenuEvent(pEvent);
-}
-
-void WTandaQueueView::mousePressEvent(QMouseEvent* pEvent) {
-    TandaQueueModel* pModel = tandaModel();
-    const int row = rowAt(pEvent->pos().y());
-    m_pressedHeaderTandaId = {};
-    const int summaryLeft = pModel ? columnViewportPosition(pModel->summaryColumn()) : -1;
-    if (pEvent->button() == Qt::LeftButton && pModel &&
-            pModel->isHeaderRow(row) && summaryLeft >= 0 &&
-            pEvent->pos().x() >= summaryLeft &&
-            pEvent->pos().x() < summaryLeft + kDisclosureHitWidth) {
-        toggleTanda(pModel->tandaIdForRow(row));
-        pEvent->accept();
-        return;
-    }
-    if (pEvent->button() == Qt::LeftButton && pModel &&
-            pModel->isHeaderRow(row)) {
-        m_pressedHeaderTandaId = pModel->tandaIdForRow(row);
-    }
-    WTrackTableView::mousePressEvent(pEvent);
-}
-
-void WTandaQueueView::mouseDoubleClickEvent(QMouseEvent* pEvent) {
-    TandaQueueModel* pModel = tandaModel();
-    const int row = rowAt(pEvent->pos().y());
-    if (pModel && pModel->isHeaderRow(row)) {
-        toggleTanda(pModel->tandaIdForRow(row));
-        pEvent->accept();
-        return;
-    }
-    WTrackTableView::mouseDoubleClickEvent(pEvent);
-}
-
 void WTandaQueueView::mouseMoveEvent(QMouseEvent* pEvent) {
     if (!m_pressedHeaderTandaId.isNull() &&
             pEvent->buttons() == Qt::LeftButton &&
@@ -265,7 +183,7 @@ void WTandaQueueView::dragEnterEvent(QDragEnterEvent* pEvent) {
         pEvent->acceptProposedAction();
         return;
     }
-    WTrackTableView::dragEnterEvent(pEvent);
+    WTandaView::dragEnterEvent(pEvent);
 }
 
 void WTandaQueueView::dragMoveEvent(QDragMoveEvent* pEvent) {
@@ -274,13 +192,13 @@ void WTandaQueueView::dragMoveEvent(QDragMoveEvent* pEvent) {
         pEvent->acceptProposedAction();
         return;
     }
-    WTrackTableView::dragMoveEvent(pEvent);
+    WTandaView::dragMoveEvent(pEvent);
 }
 
 void WTandaQueueView::dropEvent(QDropEvent* pEvent) {
     const QUuid id = tandaIdFromMimeData(pEvent->mimeData());
     if (pEvent->source() != this || id.isNull()) {
-        WTrackTableView::dropEvent(pEvent);
+        WTandaView::dropEvent(pEvent);
         return;
     }
 
@@ -307,12 +225,6 @@ void WTandaQueueView::keyPressEvent(QKeyEvent* pEvent) {
     const QModelIndex current = currentIndex();
     if (pModel && current.isValid() && pModel->isHeaderRow(current.row())) {
         const QUuid id = pModel->tandaIdForRow(current.row());
-        if (pEvent->key() == Qt::Key_Return || pEvent->key() == Qt::Key_Enter ||
-                pEvent->key() == Qt::Key_Space) {
-            toggleTanda(id);
-            pEvent->accept();
-            return;
-        }
         if (pEvent->modifiers().testFlag(Qt::AltModifier) &&
                 (pEvent->key() == Qt::Key_Up ||
                         pEvent->key() == Qt::Key_Down)) {
@@ -328,17 +240,12 @@ void WTandaQueueView::keyPressEvent(QKeyEvent* pEvent) {
             pEvent->accept();
             return;
         }
-        if (pEvent->matches(QKeySequence::Cut) ||
-                pEvent->matches(QKeySequence::Copy)) {
-            pEvent->accept();
-            return;
-        }
     }
-    WTrackTableView::keyPressEvent(pEvent);
+    WTandaView::keyPressEvent(pEvent);
 }
 
 void WTandaQueueView::paintEvent(QPaintEvent* pEvent) {
-    WTrackTableView::paintEvent(pEvent);
+    WTandaView::paintEvent(pEvent);
 
     TandaQueueModel* pModel = tandaModel();
     if (!pModel) {
@@ -354,39 +261,15 @@ void WTandaQueueView::paintEvent(QPaintEvent* pEvent) {
     }
     QPainter painter(viewport());
     painter.setRenderHint(QPainter::Antialiasing, true);
-    const int disclosureLeft = columnViewportPosition(pModel->summaryColumn());
     for (int row = firstRow; row <= lastRow; ++row) {
         if (!pModel->isHeaderRow(row)) {
-            continue;
-        }
-        const TandaSpan* pSpan =
-                m_pAutoDJFeature->tandaQueueState()->spanById(
-                        pModel->tandaIdForRow(row));
-        if (!pSpan) {
             continue;
         }
         const int y = rowViewportPosition(row);
         const int height = rowHeight(row);
         const int centerY = y + height / 2;
         const QModelIndex summaryIndex = pModel->index(row, pModel->summaryColumn());
-        const QColor headerColor = colorFromForegroundRole(
-                pModel->data(summaryIndex, Qt::ForegroundRole),
-                QColor(225, 230, 236));
-        painter.setPen(QPen(headerColor));
-        painter.setBrush(QBrush(headerColor));
-        const int x = disclosureLeft >= 0 ? disclosureLeft + 8 : 8;
-        QPolygon triangle;
-        if (pSpan->collapsed) {
-            triangle << QPoint(x, centerY - 5)
-                     << QPoint(x, centerY + 5)
-                     << QPoint(x + 6, centerY);
-        } else {
-            triangle << QPoint(x - 2, centerY - 3)
-                     << QPoint(x + 8, centerY - 3)
-                     << QPoint(x + 3, centerY + 4);
-        }
-        painter.drawPolygon(triangle);
-
+        const QColor headerColor = pModel->headerTextColor(row);
         const QString progressStates = pModel->tandaProgressStatesForRow(row);
         if (!progressStates.isEmpty()) {
             QFont headerFont = font();
@@ -459,10 +342,6 @@ void WTandaQueueView::prepareTrackMenu(
             !selectionContainsTandaLeaves() || selectionIsAllCortinas());
 
     m_pTandaSeparator->setVisible(canClassify);
-}
-
-TandaQueueModel* WTandaQueueView::tandaModel() const {
-    return qobject_cast<TandaQueueModel*>(model());
 }
 
 bool WTandaQueueView::selectedRowsAreHeaders() const {
@@ -652,23 +531,13 @@ void WTandaQueueView::setContextTanda(const QUuid& id) {
     m_contextTandaId = id;
     const TandaSpan* pSpan =
             m_pAutoDJFeature->tandaQueueState()->spanById(id);
-    const bool collapsed = pSpan && pSpan->collapsed;
-    m_pToggleCollapsedAction->setText(
-            collapsed ? tr("Expand tanda") : tr("Collapse tanda"));
+    m_pToggleCollapsedAction->setText(toggleText(id));
     TandaQueueModel* pModel = tandaModel();
     m_pRemoveAction->setEnabled(pModel && !pModel->isLocked());
     m_pMoveUpAction->setEnabled(pSpan && pSpan->anchorPosition > 1);
     m_pMoveDownAction->setEnabled(pSpan &&
             pSpan->anchorPosition + pSpan->members.size() - 1 <
                     m_pAutoDJFeature->tandaQueueState()->queueSnapshot().size());
-}
-
-void WTandaQueueView::toggleTanda(const QUuid& id) {
-    const TandaSpan* pSpan =
-            m_pAutoDJFeature->tandaQueueState()->spanById(id);
-    if (pSpan) {
-        m_pAutoDJFeature->setTandaCollapsed(id, !pSpan->collapsed);
-    }
 }
 
 int WTandaQueueView::destinationAnchorForDrop(
@@ -802,7 +671,7 @@ void WTandaQueueView::moveRows(QList<int> selectedRows, int destRow) {
             }
         }
     }
-    WTrackTableView::moveRows(std::move(selectedRows), destRow);
+    WTandaView::moveRows(std::move(selectedRows), destRow);
 }
 
 void WTandaQueueView::showError(const QString& message) {

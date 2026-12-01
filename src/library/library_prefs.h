@@ -38,9 +38,6 @@ extern const ConfigKey kHistoryTrackDuplicateDistanceConfigKey;
 
 const int kHistoryTrackDuplicateDistanceDefault = 6;
 
-// TangoQ: show History tandas collapsed rather than expanded (the default).
-extern const ConfigKey kHistoryTandasCollapsedConfigKey;
-
 const bool kEditMetadataSelectedClickDefault = false;
 
 extern const ConfigKey kSyncTrackMetadataConfigKey;

@@ -966,6 +966,7 @@ add_library(mixxx-lib STATIC EXCLUDE_FROM_ALL
   src/library/autodj/tangoplay.cpp
   src/library/autodj/tandaqueuechecks.cpp
   src/library/autodj/wtandaqueueview.cpp
+  src/library/autodj/wtandaview.cpp
   src/library/autodj/autodjqueuereset.cpp
   src/library/autodj/cortinaregistry.cpp
   src/library/autodj/performanceregistry.cpp

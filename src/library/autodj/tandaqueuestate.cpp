@@ -479,6 +479,7 @@ bool TandaQueueState::setCollapsed(const QUuid& id, bool collapsed) {
     m_spans[index].collapsed = collapsed;
     save();
     emit spansChanged();
+    emit collapsedChanged(id, collapsed);
     return true;
 }
 

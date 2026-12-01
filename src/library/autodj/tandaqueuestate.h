@@ -32,6 +32,8 @@ struct TandaSpan {
     // One-based position in the underlying Auto DJ playlist.
     int anchorPosition{0};
     bool collapsed{true};
+    // In History: the row id of the played tanda. 0 elsewhere.
+    qint64 playedTandaId{0};
 };
 
 /// Optional grouping metadata for the otherwise-flat Auto DJ queue.
@@ -92,6 +94,7 @@ class TandaQueueState : public QObject {
 
   signals:
     void spansChanged();
+    void collapsedChanged(const QUuid& id, bool collapsed);
 
   private:
     static bool sequenceMatches(const QVector<TrackId>& queue,

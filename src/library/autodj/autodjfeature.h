@@ -78,7 +78,6 @@ class AutoDJFeature : public LibraryFeature {
             QString* pError = nullptr);
     bool ungroupTanda(const QUuid& id);
     bool changeTandaType(const QUuid& id, TandaType type);
-    bool setTandaCollapsed(const QUuid& id, bool collapsed);
     bool moveTanda(const QUuid& id,
             int newAnchorPosition,
             QString* pError = nullptr);

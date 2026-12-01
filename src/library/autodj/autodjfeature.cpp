@@ -219,10 +219,6 @@ bool AutoDJFeature::changeTandaType(const QUuid& id, TandaType type) {
     return m_pTandaQueueState->changeType(id, type);
 }
 
-bool AutoDJFeature::setTandaCollapsed(const QUuid& id, bool collapsed) {
-    return m_pTandaQueueState->setCollapsed(id, collapsed);
-}
-
 bool AutoDJFeature::moveTanda(
         const QUuid& id, int newAnchorPosition, QString* pError) {
     const TandaSpan* pSpan = m_pTandaQueueState->spanById(id);

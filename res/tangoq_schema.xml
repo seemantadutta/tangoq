@@ -99,4 +99,12 @@ Statements are split on semicolons, so do not use them anywhere else.
       );
     </sql>
   </revision>
+  <revision version="4" min_compatible="1">
+    <description>
+      Whether History shows a played tanda collapsed to one line.
+    </description>
+    <sql>
+      ALTER TABLE tangoq_played_tanda ADD COLUMN collapsed INTEGER NOT NULL DEFAULT 0;
+    </sql>
+  </revision>
 </schema>
