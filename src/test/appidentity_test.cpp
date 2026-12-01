@@ -4,11 +4,13 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 
 #include "config.h"
+#include "defs_urls.h"
 #include "test/mixxxtest.h"
 #include "util/cmdlineargs.h"
 #ifdef Q_OS_MACOS
@@ -111,6 +113,56 @@ TEST(AppIdentityTest, DevMayNotReachTheReleaseFolderThroughALink) {
 TEST(AppIdentityTest, OnlyTheReleaseOffersTheMixxxImport) {
     EXPECT_TRUE(appidentity::offersMixxxImport(true));
     EXPECT_FALSE(appidentity::offersMixxxImport(false));
+}
+
+TEST(AppIdentityTest, DevShowsItsOwnLogos) {
+    const QString style = QStringLiteral(
+            "image: url(skins:TangoQ/palemoon/style/tangoq_logo.svg); "
+            "image: url(skins:TangoQ/classic/style/tangoq_logo_small_macos.svg); "
+            "image: url(skins:TangoQ/palemoon/style/progressbar.svg);");
+    EXPECT_QSTRING_EQ(style, appidentity::styleWithLogos(style, true));
+
+    const QString devStyle = appidentity::styleWithLogos(style, false);
+    EXPECT_QSTRING_EQ(
+            QStringLiteral("image: url(skins:TangoQ/palemoon/style/tangoq_logo_dev.svg); "
+                           "image: url(skins:TangoQ/classic/style/"
+                           "tangoq_logo_small_macos_dev.svg); "
+                           "image: url(skins:TangoQ/palemoon/style/progressbar.svg);"),
+            devStyle);
+    // A style can pass through more than once.
+    EXPECT_QSTRING_EQ(devStyle, appidentity::styleWithLogos(devStyle, false));
+}
+
+class AppIdentityResourceTest : public MixxxTest {};
+
+// A missing image leaves the logo empty without an error.
+TEST_F(AppIdentityResourceTest, EveryLogoHasADevVariant) {
+    int logos = 0;
+    QDirIterator it(QDir(config()->getResourcePath()).filePath(QStringLiteral("skins/TangoQ")),
+            {QStringLiteral("tangoq_logo*.svg")},
+            QDir::Files,
+            QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString logo = it.next();
+        if (logo.endsWith(QStringLiteral("_dev.svg"))) {
+            continue;
+        }
+        ++logos;
+        EXPECT_TRUE(QFile::exists(appidentity::styleWithLogos(logo, false))) << logo.toStdString();
+    }
+    EXPECT_EQ(7, logos);
+}
+
+TEST_F(AppIdentityResourceTest, IconsAndLogosOfTheBuildExist) {
+    for (const char* path : {MIXXX_ICON_PATH,
+                 TANGOQ_TOOLBAR_LOGO_PATH,
+                 TANGOQ_TOOLBAR_LOGO_DARK_PATH,
+                 TANGOQ_TOOLBAR_LOGO_MACOS_PATH}) {
+        EXPECT_TRUE(QFile::exists(QString::fromLatin1(path))) << path;
+        EXPECT_EQ(!appidentity::isReleaseBuild(),
+                QString::fromLatin1(path).endsWith(QStringLiteral("_dev.svg")))
+                << path;
+    }
 }
 
 TEST(AppIdentityTest, DevKeepsItsPasswordsApart) {

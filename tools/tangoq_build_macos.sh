@@ -9,9 +9,9 @@
 #   ./tools/tangoq_build_macos.sh install    install a complete .app bundle
 #   ./tools/tangoq_build_macos.sh clean      remove the build directory
 #
-# 'build' produces a runnable but incomplete bundle: the binary only, with no
-# icon, and resources read from the source tree. That is fine for development.
-# 'install' runs CMake's install rules, which copy application.icns and the
+# 'build' produces a runnable but incomplete bundle: the binary and its icon,
+# with the resources read from the source tree. That is fine for development.
+# 'install' runs CMake's install rules, which copy the icon and the
 # rest of the resources in, giving a self-contained, double-clickable app.
 #
 # Environment overrides:
@@ -62,6 +62,7 @@ find_cmake() {
         return
     fi
     local bundled
+    # shellcheck disable=SC2012
     bundled=$(ls -d "${VCPKG_ROOT}"/downloads/tools/cmake-*/*/CMake.app/Contents/bin/cmake 2>/dev/null | head -1 || true)
     [ -n "${bundled}" ] && echo "${bundled}"
 }

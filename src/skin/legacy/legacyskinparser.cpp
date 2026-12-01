@@ -23,6 +23,7 @@
 #include "skin/legacy/launchimage.h"
 #include "skin/legacy/skincontext.h"
 #include "track/track.h"
+#include "util/appidentity.h"
 #include "util/cmdlineargs.h"
 #include "util/timer.h"
 #include "util/valuetransformer.h"
@@ -2572,6 +2573,9 @@ QString LegacySkinParser::stylesheetAbsIconPaths(QString& style) {
     // Now this also replaces the 'skins:' alias which allows skin mods in the
     // user skins directory to use image urls referencing files in the system
     // skins directory for the launch image style.
+    // TangoQ: TangoQ Dev has its own logos on the splash and in the toolbar.
+    style = mixxx::appidentity::styleWithLogos(
+            style, mixxx::appidentity::isReleaseBuild());
     style.replace("url(skins:", "url(" + m_pConfig->getResourcePath() + "skins/");
     return style.replace("url(skin:", "url(" + m_pContext->getSkinBasePath());
 }

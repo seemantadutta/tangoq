@@ -1,8 +1,12 @@
-IDI_ICON1               ICON    DISCARDABLE     "res/images/icons/ic_mixxx.ico"
-
 #include <windows.h>
 
 #include "mixxx.rc.include"
+
+#if TANGOQ_RELEASE_BUILD
+IDI_ICON1               ICON    DISCARDABLE     "res/images/icons/ic_mixxx.ico"
+#else
+IDI_ICON1               ICON    DISCARDABLE     "res/images/icons/ic_tangoq_dev.ico"
+#endif
 
 #define VER_PRODUCTNAME_STR         TANGOQ_APP_NAME_STR "\0"
 #define VER_FILEDESCRIPTION_STR     "DJ software purpose-built for tango DJs"

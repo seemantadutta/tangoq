@@ -37,6 +37,10 @@ bool maySettingsPathBeUsed(bool releaseBuild,
 /// TangoQ Dev always starts with an empty library.
 bool offersMixxxImport(bool releaseBuild);
 
+/// Replaces the TangoQ logos in a stylesheet with those that have the DEV
+/// sticker, unless this is the release.
+QString styleWithLogos(const QString& styleSheet, bool releaseBuild);
+
 /// The prefix of the names under which passwords are saved in the system's
 /// keychain.
 QString keychainPrefix(bool releaseBuild);

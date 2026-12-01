@@ -1944,7 +1944,19 @@ if (APPLE)
       XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME "AppIcon"
     )
   elseif (MACOS_BUNDLE)
-    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/res/osx/application.icns" DESTINATION ${MIXXX_INSTALL_DATADIR})
+    if(TANGOQ_RELEASE_BUILD)
+      set(MACOS_BUNDLE_ICON "${CMAKE_CURRENT_SOURCE_DIR}/res/osx/application.icns")
+    else()
+      set(MACOS_BUNDLE_ICON "${CMAKE_CURRENT_SOURCE_DIR}/res/osx/application_dev.icns")
+    endif()
+    install(FILES "${MACOS_BUNDLE_ICON}" DESTINATION "${MIXXX_INSTALL_DATADIR}" RENAME application.icns)
+    # The app in the build directory has no other resources, but shows its icon.
+    add_custom_command(
+        TARGET mixxx POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:mixxx>/Resources"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${MACOS_BUNDLE_ICON}"
+          "$<TARGET_BUNDLE_CONTENT_DIR:mixxx>/Resources/application.icns"
+        VERBATIM)
 
     set(MACOS_BUNDLE_VERSION "${TANGOQ_VERSION}")
     set(MACOS_BUNDLE_SHORTVERSION "${TANGOQ_VERSION}")
@@ -2100,8 +2112,9 @@ if(UNIX AND NOT APPLE)
       "${CMAKE_CURRENT_SOURCE_DIR}/res/images/icons/"
     DESTINATION
       "${CMAKE_INSTALL_DATADIR}/icons/hicolor"
-    # This file is for Windows.
+    # These files are for Windows.
     PATTERN ic_mixxx.ico EXCLUDE
+    PATTERN ic_tangoq_dev.ico EXCLUDE
   )
 
   # .metainfo.xml file for KDE/GNOME AppStream initiative
@@ -4221,7 +4234,11 @@ else()
   set(CPACK_WIX_UPGRADE_GUID "7A963290-9321-4C7D-9906-3171245DE9B1")
 endif()
 set(CPACK_WIX_LICENSE_RTF "${CMAKE_CURRENT_BINARY_DIR}/packaging/wix/LICENSE.rtf")
-set(CPACK_WIX_PRODUCT_ICON "${CMAKE_SOURCE_DIR}/res/images/icons/ic_mixxx.ico")
+if(TANGOQ_RELEASE_BUILD)
+  set(CPACK_WIX_PRODUCT_ICON "${CMAKE_SOURCE_DIR}/res/images/icons/ic_mixxx.ico")
+else()
+  set(CPACK_WIX_PRODUCT_ICON "${CMAKE_SOURCE_DIR}/res/images/icons/ic_tangoq_dev.ico")
+endif()
 set(CPACK_WIX_PROPERTY_ARPHELPLINK "${CPACK_PACKAGE_HOMEPAGE_URL}")
 # Replace every file on an upgrade, whatever its version. TangoQ 1.0.2 and
 # earlier stamped tangoq.exe with a Mixxx-based file version (2.5.6.32) that

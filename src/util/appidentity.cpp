@@ -2,6 +2,7 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <QStandardPaths>
 
 #include "config.h"
@@ -74,6 +75,16 @@ bool maySettingsPathBeUsed(bool releaseBuild,
 
 bool offersMixxxImport(bool releaseBuild) {
     return releaseBuild;
+}
+
+QString styleWithLogos(const QString& styleSheet, bool releaseBuild) {
+    if (releaseBuild) {
+        return styleSheet;
+    }
+    static const QRegularExpression kLogo(
+            QStringLiteral("/(tangoq_logo(?:_[a-z]+)*?)(?:_dev)?\\.svg"));
+    QString result = styleSheet;
+    return result.replace(kLogo, QStringLiteral("/\\1_dev.svg"));
 }
 
 QString keychainPrefix(bool releaseBuild) {

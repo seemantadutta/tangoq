@@ -53,6 +53,7 @@
 #include "soundio/soundmanager.h"
 #include "sources/soundsourceproxy.h"
 #include "track/track.h"
+#include "util/appidentity.h"
 #include "util/debug.h"
 #include "util/desktophelper.h"
 #include "util/sandbox.h"
@@ -879,9 +880,10 @@ void MixxxMainWindow::slotTangoModeChanged(double value) {
     // the macOS app icon; other platforms keep the skin's square-icon lockup.
     // The skin sets #ToolbarLogo's image in QSS, so override it on the widget
     // (re-applied here because a skin reload recreates the widget).
-    pLogo->setStyleSheet(QStringLiteral(
-            "#ToolbarLogo { image: url(skins:TangoQ/palemoon/style/"
-            "tangoq_logo_small_macos.svg) no-repeat center center; }"));
+    pLogo->setStyleSheet(mixxx::appidentity::styleWithLogos(
+            QStringLiteral("#ToolbarLogo { image: url(skins:TangoQ/palemoon/style/"
+                           "tangoq_logo_small_macos.svg) no-repeat center center; }"),
+            mixxx::appidentity::isReleaseBuild()));
 #endif
     if (!m_pLogoDim) {
         m_pLogoDim = new QGraphicsOpacityEffect(pLogo);
