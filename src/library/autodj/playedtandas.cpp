@@ -70,15 +70,17 @@ bool relinkPlays(const QSqlDatabase& database, RepairResult* pResult) {
         if (!exec(sessions, "finding the session of a play")) {
             return false;
         }
-        QVector<int> playlistIds;
+        int playlistId = 0;
+        int sessionCount = 0;
         while (sessions.next()) {
-            playlistIds.append(sessions.value(0).toInt());
+            playlistId = sessions.value(0).toInt();
+            ++sessionCount;
         }
         QSqlQuery change(database);
-        if (playlistIds.size() == 1) {
+        if (sessionCount == 1) {
             change.prepare(QStringLiteral(
                     "UPDATE tangoq_play SET playlist_id = :playlist_id WHERE id = :id"));
-            change.bindValue(QStringLiteral(":playlist_id"), playlistIds.first());
+            change.bindValue(QStringLiteral(":playlist_id"), playlistId);
         } else {
             change.prepare(QStringLiteral("DELETE FROM tangoq_play WHERE id = :id"));
         }
@@ -86,7 +88,7 @@ bool relinkPlays(const QSqlDatabase& database, RepairResult* pResult) {
         if (!exec(change, "moving or deleting a play")) {
             return false;
         }
-        if (playlistIds.size() == 1) {
+        if (sessionCount == 1) {
             ++pResult->relinkedPlays;
         } else {
             ++pResult->removedPlays;
