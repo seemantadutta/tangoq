@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 104" role="img" aria-label="DEV sticker">
+  <!-- The letters are strokes, so that no font is needed. After a change run
+       tools/make_dev_logos.py -->
+  <rect x="4" y="4" width="232" height="96" rx="30" fill="#ffb020" stroke="#0a0e1c" stroke-width="8"/>
+  <g fill="none" stroke="#0a0e1c" stroke-width="15" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M42 28 V76 H56 A24 24 0 0 0 56 28 Z"/>
+    <path d="M134 28 H106 V76 H134 M106 52 H130"/>
+    <path d="M158 28 L178 76 L198 28"/>
+  </g>
+</svg>

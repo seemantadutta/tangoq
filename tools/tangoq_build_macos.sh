@@ -9,9 +9,9 @@
 #   ./tools/tangoq_build_macos.sh install    install a complete .app bundle
 #   ./tools/tangoq_build_macos.sh clean      remove the build directory
 #
-# 'build' produces a runnable but incomplete bundle: the binary only, with no
-# icon, and resources read from the source tree. That is fine for development.
-# 'install' runs CMake's install rules, which copy application.icns and the
+# 'build' produces a runnable but incomplete bundle: the binary and its icon,
+# with the resources read from the source tree. That is fine for development.
+# 'install' runs CMake's install rules, which copy the icon and the
 # rest of the resources in, giving a self-contained, double-clickable app.
 #
 # Environment overrides:
@@ -20,6 +20,9 @@
 #   BUILD_TYPE    Release or Debug     (default: Release)
 #   JOBS          parallel build jobs  (default: number of CPUs)
 #   PREFIX        install location     (default: ~/Applications)
+#   RELEASE_BUILD ON builds TangoQ itself, which opens the library of the
+#                 released TangoQ. Off (default), it builds "TangoQ Dev", with
+#                 its own name and settings folder.
 
 set -euo pipefail
 
@@ -44,6 +47,11 @@ DEPLOYMENT_TARGET="11.0"
 BUNDLE_NAME="${BUNDLE_NAME:-TangoQ}"
 BUNDLE_IDENTIFIER="${BUNDLE_IDENTIFIER:-io.github.seemantadutta.tangoq}"
 
+RELEASE_BUILD="${RELEASE_BUILD:-OFF}"
+# The name of the built app; CMakeLists.txt adds the same suffix.
+APP_NAME="${BUNDLE_NAME}"
+[ "${RELEASE_BUILD}" = "ON" ] || APP_NAME="${BUNDLE_NAME} Dev"
+
 die() { echo "error: $*" >&2; exit 1; }
 
 # --- cmake -------------------------------------------------------------------
@@ -54,6 +62,7 @@ find_cmake() {
         return
     fi
     local bundled
+    # shellcheck disable=SC2012
     bundled=$(ls -d "${VCPKG_ROOT}"/downloads/tools/cmake-*/*/CMake.app/Contents/bin/cmake 2>/dev/null | head -1 || true)
     [ -n "${bundled}" ] && echo "${bundled}"
 }
@@ -106,6 +115,7 @@ do_configure() {
         -DCMAKE_BUILD_TYPE="${BUILD_TYPE}" \
         -DMACOS_BUNDLE_NAME="${BUNDLE_NAME}" \
         -DMACOS_BUNDLE_IDENTIFIER="${BUNDLE_IDENTIFIER}" \
+        -DTANGOQ_RELEASE_BUILD="${RELEASE_BUILD}" \
         -DBULK=ON -DCOREAUDIO=ON -DHSS1394=ON -DMACOS_BUNDLE=ON \
         -DMODPLUG=ON -DQT6=ON -DWAVPACK=ON
 }
@@ -114,7 +124,7 @@ do_build() {
     [ -f "${BUILD_DIR}/build.ninja" ] || do_configure
     echo "==> building with ${JOBS} jobs"
     "${CMAKE}" --build "${BUILD_DIR}" --parallel "${JOBS}"
-    echo "==> built ${BUILD_DIR}/${BUNDLE_NAME}.app"
+    echo "==> built ${BUILD_DIR}/${APP_NAME}.app"
 }
 
 do_install() {
@@ -123,15 +133,15 @@ do_install() {
     mkdir -p "${prefix}"
     echo "==> installing to ${prefix}"
     "${CMAKE}" --install "${BUILD_DIR}" --prefix "${prefix}"
-    echo "==> installed ${prefix}/${BUNDLE_NAME}.app"
-    echo "    launch with: open '${prefix}/${BUNDLE_NAME}.app'"
+    echo "==> installed ${prefix}/${APP_NAME}.app"
+    echo "    launch with: open '${prefix}/${APP_NAME}.app'"
 }
 
 do_run() {
-    local app="${BUILD_DIR}/${BUNDLE_NAME}.app"
-    [ -d "${app}" ] || die "${BUNDLE_NAME}.app not found. Build it first."
+    local app="${BUILD_DIR}/${APP_NAME}.app"
+    [ -d "${app}" ] || die "${APP_NAME}.app not found. Build it first."
     # Run the binary rather than 'open' so console output lands in this terminal.
-    exec "${app}/Contents/MacOS/${BUNDLE_NAME}" "$@"
+    exec "${app}/Contents/MacOS/${APP_NAME}" "$@"
 }
 
 case "${1:-build}" in

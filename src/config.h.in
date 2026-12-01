@@ -1,6 +1,11 @@
 #define MIXXX_SETTINGS_FILE "tangoq.cfg"
 
+// See util/appidentity.h
+#cmakedefine01 TANGOQ_RELEASE_BUILD
+#define TANGOQ_APP_NAME "@TANGOQ_APP_NAME@"
+
 #cmakedefine MIXXX_SETTINGS_PATH "@MIXXX_SETTINGS_PATH@"
+#cmakedefine MIXXX_RELEASE_SETTINGS_PATH "@MIXXX_RELEASE_SETTINGS_PATH@"
 #cmakedefine MIXXX_INSTALL_DOCDIR_RELATIVE_TO_DATADIR "@MIXXX_INSTALL_DOCDIR_RELATIVE_TO_DATADIR@"
 
 // macOS keeps settings under a fixed sandbox container path so that signed and
@@ -9,3 +14,5 @@
 // silently shares an upstream install's library database.
 #cmakedefine MACOS_SETTINGS_CONTAINER_ID "@MACOS_SETTINGS_CONTAINER_ID@"
 #cmakedefine MACOS_SETTINGS_DIR_NAME "@MACOS_SETTINGS_DIR_NAME@"
+#cmakedefine MACOS_RELEASE_SETTINGS_CONTAINER_ID "@MACOS_RELEASE_SETTINGS_CONTAINER_ID@"
+#cmakedefine MACOS_RELEASE_SETTINGS_DIR_NAME "@MACOS_RELEASE_SETTINGS_DIR_NAME@"

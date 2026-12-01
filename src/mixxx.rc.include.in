@@ -23,6 +23,8 @@
 #endif
 #define MIXXX_VERSION               "@MIXXX_VERSION@"
 #define TANGOQ_VERSION_STR          "@TANGOQ_VERSION@"
+#cmakedefine01 TANGOQ_RELEASE_BUILD
+#define TANGOQ_APP_NAME_STR         "@TANGOQ_APP_NAME@"
 
 #if @MIXXX_DEBUG@
     #define DEBUG

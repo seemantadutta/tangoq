@@ -38,6 +38,7 @@
 #include "skin/skincontrols.h"
 #include "soundio/soundmanager.h"
 #include "sources/soundsourceproxy.h"
+#include "util/appidentity.h"
 #include "util/clipboard.h"
 #include "util/db/dbconnectionpooled.h"
 #include "util/font.h"
@@ -149,6 +150,10 @@ QString findMixxxDatabaseForImport(const QString& tangoDbPath) {
 }
 
 bool importMixxxDatabaseIfFirstRun(const UserSettingsPointer& pConfig) {
+    if (!mixxx::appidentity::offersMixxxImport(mixxx::appidentity::isReleaseBuild())) {
+        return true;
+    }
+
     const QString tangoDbPath =
             QDir(pConfig->getSettingsPath()).absoluteFilePath(MixxxDb::kDefaultFileName);
     if (QFileInfo::exists(tangoDbPath)) {

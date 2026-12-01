@@ -12,7 +12,11 @@ include(GitInfo)
 set(PACKAGE_VERSION "${CPACK_TANGOQ_VERSION}")
 # TangoQ fork: names the downloadable installer, so users can tell this build
 # apart from an official Mixxx release sitting in the same Downloads folder.
-set(CPACK_PACKAGE_FILE_NAME "tangoq-${PACKAGE_VERSION}-${CPACK_SYSTEM_PROCESSOR}")
+if(CPACK_TANGOQ_RELEASE_BUILD)
+  set(CPACK_PACKAGE_FILE_NAME "tangoq-${PACKAGE_VERSION}-${CPACK_SYSTEM_PROCESSOR}")
+else()
+  set(CPACK_PACKAGE_FILE_NAME "tangoq-dev-${PACKAGE_VERSION}-${CPACK_SYSTEM_PROCESSOR}")
+endif()
 set(CPACK_SOURCE_PACKAGE_FILE_NAME "${CPACK_PACKAGE_FILE_NAME}-source")
 
 # The package version must not contain a hyphen.

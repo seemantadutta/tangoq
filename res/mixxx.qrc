@@ -34,12 +34,15 @@
         <file alias="images/tangoq_logo_small_dark.svg">skins/TangoQ/palemoon/style/tangoq_logo_small_dark.svg</file>
         <file alias="images/tangoq_logo_small_macos.svg">skins/TangoQ/palemoon/style/tangoq_logo_small_macos.svg</file>
         <file>images/icons/scalable/apps/mixxx.svg</file>
+        <file alias="images/tangoq_logo_small_dev.svg">skins/TangoQ/palemoon/style/tangoq_logo_small_dev.svg</file>
+        <file alias="images/tangoq_logo_small_dark_dev.svg">skins/TangoQ/palemoon/style/tangoq_logo_small_dark_dev.svg</file>
+        <file alias="images/tangoq_logo_small_macos_dev.svg">skins/TangoQ/palemoon/style/tangoq_logo_small_macos_dev.svg</file>
         <file>images/icons/scalable/apps/tangoq.svg</file>
+        <file>images/icons/scalable/apps/tangoq_dev.svg</file>
         <file>images/heart_icon_light.svg</file>
         <file>images/heart_icon_dark.svg</file>
         <file>images/heart_icon_rainbow.svg</file>
         <file>images/mixxx-icon-logo-symbolic.svg</file> <!-- default launch image -->
-        <file>images/mixxx-icon-logo-christmas.svg</file> <!-- christmas launch image -->
         <file>images/skin_preview_placeholder.png</file>
         <file>images/ic_checkmark.svg</file>
         <file>images/ic_delete.svg</file>

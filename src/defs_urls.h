@@ -1,4 +1,5 @@
 #pragma once
+#include "config.h"
 #include "version.h"
 
 // Two-level macro to stringize the numeric version definitions to a version
@@ -9,14 +10,20 @@
     "." TO_STR(minor)
 
 // Icons used for the main window and dialogs
-#define MIXXX_ICON_PATH ":/images/icons/scalable/apps/tangoq.svg"
-#define TANGOQ_TOOLBAR_LOGO_PATH ":/images/tangoq_logo_small.svg"
+// TangoQ Dev has its own ones with a DEV sticker, see tools/make_dev_logos.py
+#if TANGOQ_RELEASE_BUILD
+#define TANGOQ_LOGO_SUFFIX ".svg"
+#else
+#define TANGOQ_LOGO_SUFFIX "_dev.svg"
+#endif
+#define MIXXX_ICON_PATH ":/images/icons/scalable/apps/tangoq" TANGOQ_LOGO_SUFFIX
+#define TANGOQ_TOOLBAR_LOGO_PATH ":/images/tangoq_logo_small" TANGOQ_LOGO_SUFFIX
 // Variant with a dark "Tango" wordmark for light-themed dialog backgrounds. The
 // default logo above uses a near-white "Tango" tuned for the dark toolbar, which
 // washes out on a light About dialog. DlgAbout picks between them by background
 // brightness.
-#define TANGOQ_TOOLBAR_LOGO_DARK_PATH ":/images/tangoq_logo_small_dark.svg"
-#define TANGOQ_TOOLBAR_LOGO_MACOS_PATH ":/images/tangoq_logo_small_macos.svg"
+#define TANGOQ_TOOLBAR_LOGO_DARK_PATH ":/images/tangoq_logo_small_dark" TANGOQ_LOGO_SUFFIX
+#define TANGOQ_TOOLBAR_LOGO_MACOS_PATH ":/images/tangoq_logo_small_macos" TANGOQ_LOGO_SUFFIX
 
 #define MIXXX_WEBSITE_URL       "https://www.mixxx.org"
 #define MIXXX_WEBSITE_SHORT_URL "www.mixxx.org"
