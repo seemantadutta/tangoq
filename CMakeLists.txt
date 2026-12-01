@@ -242,6 +242,17 @@ list(GET TANGOQ_VERSION_COMPONENTS 0 TANGOQ_VERSION_MAJOR)
 list(GET TANGOQ_VERSION_COMPONENTS 1 TANGOQ_VERSION_MINOR)
 list(GET TANGOQ_VERSION_COMPONENTS 2 TANGOQ_VERSION_PATCH)
 
+# Every build is "TangoQ Dev", with its own name, settings folder and installer,
+# unless this is ON. Only the GitHub build of a version tag turns it on, so that
+# no other build ever opens the library of a released TangoQ.
+option(TANGOQ_RELEASE_BUILD "Build the released TangoQ instead of TangoQ Dev" OFF)
+if(TANGOQ_RELEASE_BUILD)
+  set(TANGOQ_APP_NAME "TangoQ")
+else()
+  set(TANGOQ_APP_NAME "TangoQ Dev")
+endif()
+message(STATUS "TangoQ identity: ${TANGOQ_APP_NAME}")
+
 # Copyright year, substituted into the Windows resource file and the macOS
 # Info.plist. Set here rather than in the WIN32-only resource block below: the
 # macOS plist is configured long before that block and never saw the variable,
@@ -1263,6 +1274,7 @@ add_library(mixxx-lib STATIC EXCLUDE_FROM_ALL
   src/util/timer.cpp
   src/util/valuetransformer.cpp
   src/util/versionstore.cpp
+  src/util/appidentity.cpp
   src/util/widgethelper.cpp
   src/util/workerthread.cpp
   src/util/workerthreadscheduler.cpp
@@ -1630,7 +1642,12 @@ set_target_properties(mixxx-lib PROPERTIES AUTOMOC ON AUTOUIC ON CXX_CLANG_TIDY 
 target_include_directories(mixxx-lib PUBLIC src "${CMAKE_CURRENT_BINARY_DIR}/src")
 if(UNIX AND NOT APPLE)
   target_sources(mixxx-lib PRIVATE src/util/rlimit.cpp)
-  set(MIXXX_SETTINGS_PATH ".tangoq/")
+  set(MIXXX_RELEASE_SETTINGS_PATH ".tangoq/")
+  if(TANGOQ_RELEASE_BUILD)
+    set(MIXXX_SETTINGS_PATH "${MIXXX_RELEASE_SETTINGS_PATH}")
+  else()
+    set(MIXXX_SETTINGS_PATH ".tangoq-dev/")
+  endif()
 endif()
 
 if(APPLE)
@@ -1798,6 +1815,14 @@ if (APPLE AND MACOS_BUNDLE)
   # library database. Still CACHE, so -DMACOS_BUNDLE_NAME=... can override.
   set(MACOS_BUNDLE_NAME TangoQ CACHE STRING "The macOS app bundle and executable name")
   set(MACOS_BUNDLE_IDENTIFIER io.github.seemantadutta.tangoq CACHE STRING "The macOS app bundle identifier")
+  set(MACOS_RELEASE_SETTINGS_CONTAINER_ID "${MACOS_BUNDLE_IDENTIFIER}")
+  set(MACOS_RELEASE_SETTINGS_DIR_NAME "${MACOS_BUNDLE_NAME}")
+  if(NOT TANGOQ_RELEASE_BUILD)
+    # Normal variables that hide the cached ones: an existing build directory
+    # has the release's values in its cache.
+    set(MACOS_BUNDLE_NAME "${MACOS_BUNDLE_NAME} Dev")
+    set(MACOS_BUNDLE_IDENTIFIER "${MACOS_BUNDLE_IDENTIFIER}.dev")
+  endif()
   # Sandbox::settingsPath() builds the settings path from these. Deriving them
   # from the bundle identity keeps a fork's library separate from an upstream install
   # on the same machine; leaving the bundle vars at their defaults reproduces the
@@ -2281,6 +2306,7 @@ if(BUILD_TESTING)
     src/test/rgbcolor_test.cpp
     src/test/samplebuffertest.cpp
     src/test/sandbox_test.cpp
+    src/test/appidentity_test.cpp
     src/test/schemamanager_test.cpp
     src/test/searchqueryparsertest.cpp
     src/test/setlogfeature_test.cpp
@@ -4075,6 +4101,10 @@ configure_file("${CMAKE_CURRENT_SOURCE_DIR}/src/config.h.in" "${CMAKE_CURRENT_BI
 # users are told to contact. It must not point at the upstream Mixxx project,
 # which neither builds nor supports these packages.
 set(CPACK_PACKAGE_NAME "TangoQ")
+if(WIN32)
+  # The Debian package keeps one name, which must not contain a space.
+  set(CPACK_PACKAGE_NAME "${TANGOQ_APP_NAME}")
+endif()
 set(CPACK_PACKAGE_VERSION "${TANGOQ_VERSION}")
 set(CPACK_PACKAGE_VERSION_MAJOR "${TANGOQ_VERSION_MAJOR}")
 set(CPACK_PACKAGE_VERSION_MINOR "${TANGOQ_VERSION_MINOR}")
@@ -4083,21 +4113,22 @@ set(CPACK_PACKAGE_VENDOR "TangoQ")
 set(CPACK_PACKAGE_CONTACT "TangoQ <https://github.com/seemantadutta/tangoq/issues>")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "TangoQ is a Mixxx fork, purpose-built for Tango DJing")
 set(CPACK_PACKAGE_DESCRIPTION_FILE "${CMAKE_CURRENT_SOURCE_DIR}/packaging/CPackPackageDescription.txt")
-set(CPACK_PACKAGE_INSTALL_DIRECTORY "TangoQ")
+set(CPACK_PACKAGE_INSTALL_DIRECTORY "${TANGOQ_APP_NAME}")
 # Must match the OUTPUT_NAME set on the mixxx target above: this names the
 # executable the Start menu and desktop shortcuts point at.
-set(CPACK_PACKAGE_EXECUTABLES "tangoq;TangoQ")
+set(CPACK_PACKAGE_EXECUTABLES "tangoq;${TANGOQ_APP_NAME}")
 set(CPACK_PACKAGE_ICON "${CMAKE_SOURCE_DIR}/res/images/mixxx_install_logo.bmp")
 set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/seemantadutta/tangoq")
 # Name the mounted DMG volume "TangoQ" rather than CPack's default
 # "TangoQ-<version>-Darwin"; this is the title the user sees on the install
 # window. Ignored by the non-DMG generators.
-set(CPACK_DMG_VOLUME_NAME "TangoQ")
+set(CPACK_DMG_VOLUME_NAME "${TANGOQ_APP_NAME}")
 set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
 set(CPACK_RESOURCE_FILE_README "${CMAKE_CURRENT_SOURCE_DIR}/README.md")
 set(CPACK_STRIP_FILES ON)
 set(CPACK_CREATE_DESKTOP_LINKS "tangoq")
 set(CPACK_TANGOQ_VERSION "${TANGOQ_VERSION}")
+set(CPACK_TANGOQ_RELEASE_BUILD "${TANGOQ_RELEASE_BUILD}")
 # Save GIT values just in case they have been set manual via cmake
 set(CPACK_GIT_DESCRIBE "${GIT_DESCRIBE}")
 if(CMAKE_SYSTEM_PROCESSOR)
@@ -4183,7 +4214,12 @@ set(CPACK_DEBIAN_INSTALL_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/packaging/CPackDebI
 # installed Mixxx 2.5.6 as the same product and refused to install alongside it
 # (or hijacked its upgrade path). This fork-specific GUID lets TangoQ and Mixxx
 # coexist. Do NOT revert to upstream's value when merging from upstream.
-set(CPACK_WIX_UPGRADE_GUID "F10598B3-D0E4-47FC-9E86-E2EC982931BB")
+if(TANGOQ_RELEASE_BUILD)
+  set(CPACK_WIX_UPGRADE_GUID "F10598B3-D0E4-47FC-9E86-E2EC982931BB")
+else()
+  # Its own family, so that installing TangoQ Dev never replaces TangoQ.
+  set(CPACK_WIX_UPGRADE_GUID "7A963290-9321-4C7D-9906-3171245DE9B1")
+endif()
 set(CPACK_WIX_LICENSE_RTF "${CMAKE_CURRENT_BINARY_DIR}/packaging/wix/LICENSE.rtf")
 set(CPACK_WIX_PRODUCT_ICON "${CMAKE_SOURCE_DIR}/res/images/icons/ic_mixxx.ico")
 set(CPACK_WIX_PROPERTY_ARPHELPLINK "${CPACK_PACKAGE_HOMEPAGE_URL}")

@@ -23,6 +23,7 @@
 #include <taglib.h>
 #include <vorbis/codec.h>
 
+#include "util/appidentity.h"
 #include "util/gitinfostore.h"
 #include "version.h"
 
@@ -31,11 +32,6 @@ namespace {
 const QVersionNumber kMixxxVersionNumber = QVersionNumber(
         MIXXX_VERSION_MAJOR, MIXXX_VERSION_MINOR, MIXXX_VERSION_PATCH);
 const QString kMixxxVersionSuffix = QString(MIXXX_VERSION_SUFFIX);
-// TangoQ fork: this name is also what Qt derives the settings directory from
-// (QStandardPaths::AppLocalDataLocation -> ~/Library/Application Support/<name>),
-// so changing it keeps our config and database separate from an upstream Mixxx
-// install on the same machine. See CmdlineArgs' m_settingsPath.
-const QString kMixxx = QStringLiteral("TangoQ");
 const QString kBuildFlags = QString(MIXXX_BUILD_FLAGS);
 
 } // namespace
@@ -70,7 +66,11 @@ QDateTime VersionStore::date() {
 
 // static
 QString VersionStore::applicationName() {
-    return kMixxx;
+    // TangoQ fork: this name is also what Qt derives the settings directory from
+    // (QStandardPaths::AppLocalDataLocation), which keeps our config and database
+    // separate from an upstream Mixxx install, and TangoQ Dev separate from
+    // TangoQ. See CmdlineArgs' m_settingsPath.
+    return mixxx::appidentity::applicationName();
 }
 
 // static

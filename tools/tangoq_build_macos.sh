@@ -20,6 +20,9 @@
 #   BUILD_TYPE    Release or Debug     (default: Release)
 #   JOBS          parallel build jobs  (default: number of CPUs)
 #   PREFIX        install location     (default: ~/Applications)
+#   RELEASE_BUILD ON builds TangoQ itself, which opens the library of the
+#                 released TangoQ. Off (default), it builds "TangoQ Dev", with
+#                 its own name and settings folder.
 
 set -euo pipefail
 
@@ -43,6 +46,11 @@ DEPLOYMENT_TARGET="11.0"
 # build a differently-named bundle by exporting BUNDLE_NAME.
 BUNDLE_NAME="${BUNDLE_NAME:-TangoQ}"
 BUNDLE_IDENTIFIER="${BUNDLE_IDENTIFIER:-io.github.seemantadutta.tangoq}"
+
+RELEASE_BUILD="${RELEASE_BUILD:-OFF}"
+# The name of the built app; CMakeLists.txt adds the same suffix.
+APP_NAME="${BUNDLE_NAME}"
+[ "${RELEASE_BUILD}" = "ON" ] || APP_NAME="${BUNDLE_NAME} Dev"
 
 die() { echo "error: $*" >&2; exit 1; }
 
@@ -106,6 +114,7 @@ do_configure() {
         -DCMAKE_BUILD_TYPE="${BUILD_TYPE}" \
         -DMACOS_BUNDLE_NAME="${BUNDLE_NAME}" \
         -DMACOS_BUNDLE_IDENTIFIER="${BUNDLE_IDENTIFIER}" \
+        -DTANGOQ_RELEASE_BUILD="${RELEASE_BUILD}" \
         -DBULK=ON -DCOREAUDIO=ON -DHSS1394=ON -DMACOS_BUNDLE=ON \
         -DMODPLUG=ON -DQT6=ON -DWAVPACK=ON
 }
@@ -114,7 +123,7 @@ do_build() {
     [ -f "${BUILD_DIR}/build.ninja" ] || do_configure
     echo "==> building with ${JOBS} jobs"
     "${CMAKE}" --build "${BUILD_DIR}" --parallel "${JOBS}"
-    echo "==> built ${BUILD_DIR}/${BUNDLE_NAME}.app"
+    echo "==> built ${BUILD_DIR}/${APP_NAME}.app"
 }
 
 do_install() {
@@ -123,15 +132,15 @@ do_install() {
     mkdir -p "${prefix}"
     echo "==> installing to ${prefix}"
     "${CMAKE}" --install "${BUILD_DIR}" --prefix "${prefix}"
-    echo "==> installed ${prefix}/${BUNDLE_NAME}.app"
-    echo "    launch with: open '${prefix}/${BUNDLE_NAME}.app'"
+    echo "==> installed ${prefix}/${APP_NAME}.app"
+    echo "    launch with: open '${prefix}/${APP_NAME}.app'"
 }
 
 do_run() {
-    local app="${BUILD_DIR}/${BUNDLE_NAME}.app"
-    [ -d "${app}" ] || die "${BUNDLE_NAME}.app not found. Build it first."
+    local app="${BUILD_DIR}/${APP_NAME}.app"
+    [ -d "${app}" ] || die "${APP_NAME}.app not found. Build it first."
     # Run the binary rather than 'open' so console output lands in this terminal.
-    exec "${app}/Contents/MacOS/${BUNDLE_NAME}" "$@"
+    exec "${app}/Contents/MacOS/${APP_NAME}" "$@"
 }
 
 case "${1:-build}" in

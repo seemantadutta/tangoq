@@ -21,6 +21,7 @@ using namespace QKeychain;
 #include "errordialoghandler.h"
 #include "moc_broadcastprofile.cpp"
 #include "recording/defs_recording.h"
+#include "util/appidentity.h"
 #include "util/compatibility/qatomic.h"
 #include "util/logger.h"
 #include "util/xml.h"
@@ -62,7 +63,9 @@ constexpr const char* kStreamPublic = "StreamPublic";
 constexpr const char* kStreamWebsite = "StreamWebsite";
 
 #ifdef __QTKEYCHAIN__
-constexpr const char* kKeychainPrefix = "Mixxx - ";
+QString keychainPrefix() {
+    return mixxx::appidentity::keychainPrefix(mixxx::appidentity::isReleaseBuild());
+}
 #endif
 
 constexpr int kDefaultBitrate = 128;
@@ -525,7 +528,7 @@ bool BroadcastProfile::setSecurePassword(const QString& login, const QString& pa
         qWarning() << "BroadcastProfile::setSecurePassword: password contains invalid characters!";
     }
 #ifdef __QTKEYCHAIN__
-    QString serviceName = QString(kKeychainPrefix) + getProfileName();
+    QString serviceName = keychainPrefix() + getProfileName();
 
     WritePasswordJob writeJob(serviceName);
     writeJob.setAutoDelete(false);
@@ -556,7 +559,7 @@ bool BroadcastProfile::setSecurePassword(const QString& login, const QString& pa
 
 QString BroadcastProfile::getSecurePassword(const QString& login) {
 #ifdef __QTKEYCHAIN__
-    QString serviceName = QString(kKeychainPrefix) + getProfileName();
+    QString serviceName = keychainPrefix() + getProfileName();
 
     ReadPasswordJob readJob(serviceName);
     readJob.setAutoDelete(false);

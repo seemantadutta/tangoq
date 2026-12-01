@@ -26,6 +26,7 @@
 #include "nativeeventhandlerwin.h"
 #endif
 #include "sources/soundsourceproxy.h"
+#include "util/appidentity.h"
 #include "util/cmdlineargs.h"
 #include "util/console.h"
 #include "util/logging.h"
@@ -276,6 +277,19 @@ int main(int argc, char * argv[]) {
         }
     }
 #endif
+
+    // Before anything reads or writes the settings folder.
+    const QString releaseSettingsPath = mixxx::appidentity::releaseSettingsPath();
+    if (!mixxx::appidentity::maySettingsPathBeUsed(
+                mixxx::appidentity::isReleaseBuild(),
+                args.getSettingsPath(),
+                releaseSettingsPath)) {
+        fprintf(stderr,
+                "%s does not use the settings folder of the released TangoQ:\n%s\n",
+                qPrintable(VersionStore::applicationName()),
+                qPrintable(QDir::toNativeSeparators(releaseSettingsPath)));
+        return kParseCmdlineArgsErrorExitCode;
+    }
 
     adjustScaleFactor(&args);
 
