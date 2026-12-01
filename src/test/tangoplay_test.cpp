@@ -339,7 +339,7 @@ TEST_F(TangoPlayTest, HistoryShowsItsTandasReadOnly) {
     TandaQueueModel model(&history, &state);
     model.setReadOnly(true);
     state.showSpans(playlistDao().getTrackIdsInPlaylistOrder(session),
-            playedtandas::historySpans(database(), session, false));
+            playedtandas::historySpans(database(), session));
 
     // A header, its track, then the cortina outside any tanda.
     ASSERT_EQ(3, model.rowCount());
@@ -356,11 +356,82 @@ TEST_F(TangoPlayTest, HistoryShowsItsTandasReadOnly) {
     EXPECT_FALSE(model.hasCapabilities(TrackModel::Capability::ReceiveDrops));
     EXPECT_FALSE(model.hasCapabilities(TrackModel::Capability::RemovePlaylist));
     EXPECT_TRUE(model.hasCapabilities(TrackModel::Capability::LoadToDeck));
+}
 
-    // Collapsed, the tanda is one line.
-    state.showSpans(playlistDao().getTrackIdsInPlaylistOrder(session),
-            playedtandas::historySpans(database(), session, true));
-    EXPECT_EQ(2, model.rowCount());
+TEST_F(TangoPlayTest, HistoryTandasCollapseAndKeepTheirState) {
+    const int session = newSession(QDateTime(QDate(2026, 11, 30), QTime(21, 0)));
+    TangoPlay tanda;
+    tanda.track = m_pFirst;
+    tanda.tandaId = QUuid::createUuid();
+    tanda.tandaType = static_cast<int>(TandaType::Tango);
+    logPlay(session, tanda);
+    TangoPlay cortina;
+    cortina.track = m_pSecond;
+    cortina.role = TangoPlayRole::Cortina;
+    logPlay(session, cortina);
+
+    PlaylistTableModel history(nullptr, trackCollectionManager(), "mixxx.db.model.setlog", true);
+    history.selectPlaylist(session);
+    history.select();
+    TandaQueueState state{UserSettingsPointer()};
+    TandaQueueModel model(&history, &state);
+    model.setReadOnly(true);
+    // As SetlogFeature does.
+    QObject::connect(&state,
+            &TandaQueueState::collapsedChanged,
+            &state,
+            [this, &state](const QUuid& id, bool collapsed) {
+                playedtandas::saveCollapsed(database(), &state, id, collapsed);
+            });
+    const auto showSession = [&] {
+        state.showSpans(playlistDao().getTrackIdsInPlaylistOrder(session),
+                playedtandas::historySpans(database(), session));
+    };
+    showSession();
+
+    // Expanded by default.
+    ASSERT_EQ(3, model.rowCount());
+    ASSERT_TRUE(model.isHeaderRow(0));
+    const QUuid id = model.tandaIdForRow(0);
+    EXPECT_FALSE(model.isTandaCollapsed(id));
+
+    model.toggleTanda(id);
+    EXPECT_TRUE(model.isTandaCollapsed(id));
+    ASSERT_EQ(2, model.rowCount());
+    // The header stands for its tracks.
+    EXPECT_EQ(1, model.mapSelectionToSource({model.index(0, 0)}).size());
+
+    // A play that is logged, or opening the session again, keeps it collapsed.
+    // The plays so far were a while ago: a play is found by its track and time.
+    for (const QString& update :
+            {QStringLiteral("UPDATE PlaylistTracks SET pl_datetime_added = "
+                            "datetime(pl_datetime_added, '-10 minutes')"),
+                    QStringLiteral("UPDATE tangoq_play SET played_at = "
+                                   "datetime(played_at, '-10 minutes')")}) {
+        ASSERT_TRUE(QSqlQuery(database()).exec(update));
+    }
+    TangoPlay another;
+    another.track = m_pSecond;
+    another.tandaId = QUuid::createUuid();
+    another.tandaType = static_cast<int>(TandaType::Vals);
+    logPlay(session, another);
+    history.select();
+    showSession();
+    EXPECT_TRUE(model.isTandaCollapsed(id));
+    // The new tanda is expanded: header, cortina, header, track.
+    EXPECT_EQ(4, model.rowCount());
+
+    // A search shows every tanda expanded, and cannot collapse one.
+    model.search(QStringLiteral("no such track"));
+    EXPECT_FALSE(model.isTandaCollapsed(id));
+    model.toggleTanda(id);
+    model.search(QString());
+    EXPECT_TRUE(model.isTandaCollapsed(id));
+
+    model.toggleTanda(id);
+    showSession();
+    EXPECT_FALSE(model.isTandaCollapsed(id));
+    EXPECT_EQ(5, model.rowCount());
 }
 
 TEST_F(TangoPlayTest, TheHistoryViewShowsHowEachRowWasPlayed) {

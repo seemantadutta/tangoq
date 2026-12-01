@@ -365,7 +365,7 @@ QVariant TandaQueueModel::data(const QModelIndex& proxyIndex, int role) const {
         return {};
     }
     if (role == DisclosureActionRole) {
-        return pSpan->collapsed ? tr("Expand tanda") : tr("Collapse tanda");
+        return showsCollapsed(*pSpan) ? tr("Expand tanda") : tr("Collapse tanda");
     }
     const auto problems = m_checks.tandas.value(pRow->tandaId);
     if (proxyIndex.column() == tandaTypeColumn() && !problems.isEmpty()) {
@@ -382,15 +382,15 @@ QVariant TandaQueueModel::data(const QModelIndex& proxyIndex, int role) const {
     if (role == Qt::AccessibleTextRole) {
         return QStringLiteral("%1, %2")
                 .arg(tandaSummary(pRow->tandaId),
-                        pSpan->collapsed ? tr("collapsed") : tr("expanded"));
+                        showsCollapsed(*pSpan) ? tr("collapsed") : tr("expanded"));
     }
     if (role == Qt::ToolTipRole) {
-        if (m_readOnly) {
+        if (isSearchingReadOnly()) {
             return tandaSummary(pRow->tandaId);
         }
         return QStringLiteral("%1\n%2")
                 .arg(tandaSummary(pRow->tandaId),
-                        pSpan->collapsed ? tr("Click to expand") : tr("Click to collapse"));
+                        showsCollapsed(*pSpan) ? tr("Click to expand") : tr("Click to collapse"));
     }
     if (role == Qt::FontRole) {
         QFont font;
@@ -540,11 +540,9 @@ QModelIndexList TandaQueueModel::mapSelectionToSource(
         if (!pSpan) {
             continue;
         }
-        for (int offset = 0; offset < pSpan->members.size(); ++offset) {
-            const int sourceRow = pSpan->anchorPosition - 1 + offset;
-            if (sourceRow >= 0 && sourceRow < m_pPlaylistModel->rowCount()) {
-                sourceRows.insert(sourceRow);
-            }
+        const QList<int> rowsOfSpan = sourceRowsOf(*pSpan);
+        for (const int sourceRow : rowsOfSpan) {
+            sourceRows.insert(sourceRow);
         }
     }
     QVector<int> sortedRows;
@@ -846,20 +844,16 @@ void TandaQueueModel::rebuild() {
         // Place rows by their stored position, so a search that hides some
         // rows still shows the others under their tanda. The list is shown in
         // position order (see SetlogFeature).
-        const int positionColumn =
-                m_pPlaylistModel->fieldIndex(PLAYLISTTRACKSTABLE_POSITION);
         QUuid currentTanda;
         for (int sourceRow = 0; sourceRow < m_pPlaylistModel->rowCount(); ++sourceRow) {
-            const int position = positionColumn >= 0
-                    ? m_pPlaylistModel->index(sourceRow, positionColumn).data().toInt()
-                    : sourceRow + 1;
+            const int position = positionOfSourceRow(sourceRow);
             const TandaSpan* pSpan = m_pState->spanAtPosition(position);
             const QUuid tandaId = pSpan ? pSpan->id : QUuid();
             if (pSpan && tandaId != currentTanda) {
                 m_visibleRows.append({RowKind::TandaHeader, -1, tandaId});
             }
             currentTanda = tandaId;
-            if (pSpan && pSpan->collapsed) {
+            if (pSpan && showsCollapsed(*pSpan)) {
                 continue;
             }
             m_proxyRowBySourceRow[sourceRow] = m_visibleRows.size();
@@ -1165,15 +1159,69 @@ QString TandaQueueModel::tandaProgressStates(const TandaSpan& span) const {
     return states;
 }
 
+bool TandaQueueModel::isSearchingReadOnly() const {
+    return m_readOnly && !m_pPlaylistModel->currentSearch().trimmed().isEmpty();
+}
+
+bool TandaQueueModel::showsCollapsed(const TandaSpan& span) const {
+    return span.collapsed && !isSearchingReadOnly();
+}
+
+bool TandaQueueModel::isTandaCollapsed(const QUuid& id) const {
+    const TandaSpan* pSpan = m_pState->spanById(id);
+    return pSpan && showsCollapsed(*pSpan);
+}
+
+void TandaQueueModel::toggleTanda(const QUuid& id) {
+    const TandaSpan* pSpan = m_pState->spanById(id);
+    if (pSpan && !isSearchingReadOnly()) {
+        m_pState->setCollapsed(id, !pSpan->collapsed);
+    }
+}
+
+QColor TandaQueueModel::headerTextColor(int proxyRow) const {
+    const QVariant foreground =
+            data(index(proxyRow, summaryColumn()), Qt::ForegroundRole);
+    if (foreground.canConvert<QBrush>()) {
+        return foreground.value<QBrush>().color();
+    }
+    return QColor(225, 230, 236);
+}
+
+int TandaQueueModel::positionOfSourceRow(int sourceRow) const {
+    const int column = m_pPlaylistModel->fieldIndex(PLAYLISTTRACKSTABLE_POSITION);
+    return m_readOnly && column >= 0
+            ? m_pPlaylistModel->index(sourceRow, column).data().toInt()
+            : sourceRow + 1;
+}
+
+QList<int> TandaQueueModel::sourceRowsOf(const TandaSpan& span) const {
+    // In a read-only list a search can hide rows, so positions are not rows.
+    const int first = m_readOnly ? 0 : qMax(0, span.anchorPosition - 1);
+    const int end = m_readOnly
+            ? m_pPlaylistModel->rowCount()
+            : qMin<int>(m_pPlaylistModel->rowCount(),
+                      span.anchorPosition - 1 + span.members.size());
+    QList<int> rows;
+    for (int sourceRow = first; sourceRow < end; ++sourceRow) {
+        const int position = positionOfSourceRow(sourceRow);
+        if (position >= span.anchorPosition &&
+                position < span.anchorPosition + span.members.size()) {
+            rows.append(sourceRow);
+        }
+    }
+    return rows;
+}
+
 QString TandaQueueModel::tandaDuration(const QUuid& id) const {
     const TandaSpan* pSpan = m_pState->spanById(id);
     if (!pSpan) {
         return {};
     }
     double seconds = 0.0;
-    for (int offset = 0; offset < pSpan->members.size(); ++offset) {
-        seconds += m_pPlaylistModel->durationSecondsForRow(
-                pSpan->anchorPosition - 1 + offset);
+    const QList<int> rowsOfSpan = sourceRowsOf(*pSpan);
+    for (const int sourceRow : rowsOfSpan) {
+        seconds += m_pPlaylistModel->durationSecondsForRow(sourceRow);
     }
     return mixxx::DurationBase::formatTime(seconds);
 }

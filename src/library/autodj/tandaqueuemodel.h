@@ -145,6 +145,13 @@ class TandaQueueModel final : public QAbstractProxyModel, public TrackModel {
         return m_readOnly;
     }
 
+    /// Whether this tanda is shown as one line. A search in a read-only list
+    /// shows every tanda expanded, so that no match is hidden.
+    bool isTandaCollapsed(const QUuid& id) const;
+    /// Expands or collapses this tanda.
+    void toggleTanda(const QUuid& id);
+    QColor headerTextColor(int proxyRow) const;
+
     // Rename support for the queue view's "Rename tanda..." action.
     // tandaLabel() is the editable label (custom name, or the auto type label);
     // tandaSummary() is the full "label - N track(s)" string shown collapsed.
@@ -177,6 +184,11 @@ class TandaQueueModel final : public QAbstractProxyModel, public TrackModel {
     // layout stays independent of the wrapped Auto DJ playlist model.
     static QString mapModelSettingName(const QString& name);
     QString tandaProgressStates(const TandaSpan& span) const;
+    bool isSearchingReadOnly() const;
+    bool showsCollapsed(const TandaSpan& span) const;
+    // The one-based position in the list that a source row is stored with.
+    int positionOfSourceRow(int sourceRow) const;
+    QList<int> sourceRowsOf(const TandaSpan& span) const;
 
     // Computes the current tanda's state (track count, playing index, ordinal in
     // the set) and pushes it to the processor for the toolbar HUD.

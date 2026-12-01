@@ -60,6 +60,16 @@ SetlogFeature::SetlogFeature(
                   TandaColorPalette::shared(pConfig))),
           m_showingTandas(false) {
     m_pHistoryTandaModel->setReadOnly(true);
+    connect(m_pHistoryTandaState.get(),
+            &TandaQueueState::collapsedChanged,
+            this,
+            [this](const QUuid& id, bool collapsed) {
+                playedtandas::saveCollapsed(
+                        m_pLibrary->trackCollectionManager()->internalCollection()->database(),
+                        m_pHistoryTandaState.get(),
+                        id,
+                        collapsed);
+            });
     keepEveryHistorySession(m_pConfig);
     // remove unneeded entries
     deleteAllUnlockedPlaylistsWithFewerTracks();
@@ -862,11 +872,9 @@ QAbstractItemModel* SetlogFeature::modelForSession(int playlistId) {
     if (!isTangoHistory() || playlistId == m_yearNodeId) {
         return m_pPlaylistTableModel;
     }
-    const bool collapsed = m_pConfig->getValue(kHistoryTandasCollapsedConfigKey, false);
     QVector<TandaSpan> spans = playedtandas::historySpans(
             m_pLibrary->trackCollectionManager()->internalCollection()->database(),
-            playlistId,
-            collapsed);
+            playlistId);
     if (spans.isEmpty()) {
         return m_pPlaylistTableModel;
     }
@@ -887,12 +895,10 @@ void SetlogFeature::refreshShownTandas() {
         return;
     }
     const int playlistId = m_pPlaylistTableModel->getPlaylist();
-    const bool collapsed = m_pConfig->getValue(kHistoryTandasCollapsedConfigKey, false);
     m_pHistoryTandaState->showSpans(m_playlistDao.getTrackIdsInPlaylistOrder(playlistId),
             playedtandas::historySpans(
                     m_pLibrary->trackCollectionManager()->internalCollection()->database(),
-                    playlistId,
-                    collapsed));
+                    playlistId));
 }
 
 void SetlogFeature::slotTangoSetReset() {

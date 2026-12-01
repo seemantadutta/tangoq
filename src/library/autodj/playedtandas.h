@@ -93,7 +93,14 @@ bool removeTrackPlays(const QSqlDatabase& database, const QVariantList& trackIds
 /// (a track of no tanda between them) shows as one span per run, with the
 /// same name and type. Span ids are derived from the played tanda and the run,
 /// so they stay the same when the session is shown again.
-QVector<TandaSpan> historySpans(const QSqlDatabase& database, int playlistId, bool collapsed);
+QVector<TandaSpan> historySpans(const QSqlDatabase& database, int playlistId);
+
+/// Saves whether a tanda of the shown History session is collapsed. The runs
+/// of one played tanda (see historySpans()) are expanded and collapsed together.
+void saveCollapsed(const QSqlDatabase& database,
+        TandaQueueState* pState,
+        const QUuid& spanId,
+        bool collapsed);
 
 /// This library's id: a UUID created once and kept in the settings table, so
 /// data copied out of the library (a gig) can tell which library its track

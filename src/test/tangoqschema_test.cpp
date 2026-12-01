@@ -230,6 +230,23 @@ TEST_F(TangoQSchemaTest, AFailedUpgradeLeavesTheDatabaseAsItWas) {
     EXPECT_EQ(0, count(dbConnection(), QStringLiteral("SELECT COUNT(*) FROM library")));
 }
 
+TEST_F(TangoQSchemaTest, UpgradesFromTheThirdRevisionWithTandasExpanded) {
+    ASSERT_TRUE(MixxxDb::initTangoQSchema(dbConnection(),
+            m_backupDir.filePath(QStringLiteral("before-3.db")),
+            3));
+    QSqlQuery(dbConnection()).exec(QStringLiteral(
+            "INSERT INTO tangoq_played_tanda (playlist_id, queue_tanda_id, type, "
+            "first_played_at) VALUES (3, 'a', 0, '2026-11-30 20:15:00')"));
+
+    EXPECT_TRUE(MixxxDb::initTangoQSchema(dbConnection(), backupPath()));
+
+    EXPECT_EQ(1,
+            count(dbConnection(),
+                    QStringLiteral("SELECT COUNT(*) FROM tangoq_played_tanda "
+                                   "WHERE collapsed = 0")));
+    EXPECT_TRUE(QFile::exists(backupPath()));
+}
+
 TEST_F(TangoQSchemaTest, UpgradesARealDatabase) {
     // Upgrades a copy of a real TangoQ 1.0.2 database. The database holds a
     // DJ's library, so it is never checked in: point TANGOQ_TEST_REAL_DB at a

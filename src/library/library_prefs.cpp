@@ -38,11 +38,6 @@ const ConfigKey mixxx::library::prefs::kHistoryTrackDuplicateDistanceConfigKey =
                 mixxx::library::prefs::kConfigGroup,
                 QStringLiteral("history_track_duplicate_distance")};
 
-const ConfigKey mixxx::library::prefs::kHistoryTandasCollapsedConfigKey =
-        ConfigKey{
-                QStringLiteral("[TangoMode]"),
-                QStringLiteral("HistoryTandasCollapsed")};
-
 const ConfigKey mixxx::library::prefs::kSearchDebouncingTimeoutMillisConfigKey =
         ConfigKey{
                 mixxx::library::prefs::kConfigGroup,
