@@ -174,7 +174,10 @@ void WTandaQueueView::mouseMoveEvent(QMouseEvent* pEvent) {
         pEvent->accept();
         return;
     }
-    WTrackTableView::mouseMoveEvent(pEvent);
+    // Skip WTandaView on purpose: it stops a pressed header from dragging,
+    // because History is read-only, while the queue moves tandas by their
+    // header.
+    WTrackTableView::mouseMoveEvent(pEvent); // clazy:exclude=skipped-base-method
 }
 
 void WTandaQueueView::dragEnterEvent(QDragEnterEvent* pEvent) {
