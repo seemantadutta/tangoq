@@ -443,12 +443,25 @@ bool PlaylistTableModel::isColumnInternal(int column) {
 }
 
 bool PlaylistTableModel::isColumnHiddenByDefault(int column) {
-    if (column == fieldIndex(ColumnCache::COLUMN_PLAYLISTTRACKSTABLE_DATETIMEADDED)) {
-        return true;
-    } else if (column == fieldIndex(ColumnCache::COLUMN_PLAYLISTTRACKSTABLE_POSITION)) {
-        return false;
-    }
-    return BaseSqlTableModel::isColumnHiddenByDefault(column);
+    // TangoQ (#104): a fresh install shows the same columns as Tracks
+    // (Preview, Title, Artist, Album), plus the position. Every other column
+    // is hidden by default and can be shown from the header's right-click menu.
+    return !(column == fieldIndex(ColumnCache::COLUMN_PLAYLISTTRACKSTABLE_POSITION) ||
+            column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_PREVIEW) ||
+            column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_TITLE) ||
+            column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_ARTIST) ||
+            column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_ALBUM));
+}
+
+QList<int> PlaylistTableModel::defaultColumnOrder() const {
+    // Left-to-right order for a fresh install. Matches isColumnHiddenByDefault().
+    return {
+            fieldIndex(ColumnCache::COLUMN_PLAYLISTTRACKSTABLE_POSITION),
+            fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_PREVIEW),
+            fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_TITLE),
+            fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_ARTIST),
+            fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_ALBUM),
+    };
 }
 
 TrackModel::Capabilities PlaylistTableModel::getCapabilities() const {

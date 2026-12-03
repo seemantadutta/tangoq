@@ -31,6 +31,7 @@ class PlaylistTableModel final : public TrackSetTableModel {
 
     bool isColumnInternal(int column) final;
     bool isColumnHiddenByDefault(int column) final;
+    QList<int> defaultColumnOrder() const final;
     /// This function should only be used by AUTODJ
     void removeTracks(const QModelIndexList& indices) final;
     /// Returns the number of successful additions.
