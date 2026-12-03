@@ -455,6 +455,60 @@ void BaseTrackTableModel::togglePauseAfterRow(int row) {
     }
 }
 
+void BaseTrackTableModel::togglePerformanceRows(const QList<int>& rows) {
+    QList<TrackId> trackIds;
+    for (int row : rows) {
+        const TrackId trackId = getTrackId(index(row, 0));
+        if (trackId.isValid()) {
+            trackIds.append(trackId);
+        }
+    }
+    if (trackIds.isEmpty()) {
+        return;
+    }
+    PerformanceRegistry& performances = PerformanceRegistry::instance();
+    bool allPerformances = true;
+    for (const TrackId& trackId : std::as_const(trackIds)) {
+        if (!performances.contains(trackId)) {
+            allPerformances = false;
+            break;
+        }
+    }
+    const auto isPerformanceRow = [this, &performances](int row) {
+        return row >= 0 && row < rowCount() &&
+                performances.contains(getTrackId(index(row, 0)));
+    };
+    if (allPerformances) {
+        for (const TrackId& trackId : std::as_const(trackIds)) {
+            performances.unmark(trackId);
+        }
+        for (int row : rows) {
+            // The pause after this row is also the pause before the next one.
+            if (!isPerformanceRow(row + 1)) {
+                clearPauseAfterRow(row);
+            }
+            // The pause before it is also the pause after the row above.
+            if (row > 0 && !isPerformanceRow(row - 1)) {
+                clearPauseAfterRow(row - 1);
+            }
+        }
+        return;
+    }
+    for (const TrackId& trackId : std::as_const(trackIds)) {
+        // A track is a cortina or a performance, never both.
+        CortinaRegistry::instance().unmark(trackId);
+        performances.mark(trackId);
+    }
+    for (int row : rows) {
+        if (!isPauseAfterRow(row)) {
+            togglePauseAfterRow(row);
+        }
+        if (row > 0 && !isPauseAfterRow(row - 1)) {
+            togglePauseAfterRow(row - 1);
+        }
+    }
+}
+
 void BaseTrackTableModel::clearPauseAfterRow(int row) {
     if (!m_pauseAfterRows.remove(row)) {
         // Nothing was marked on this row, so there is nothing to announce.
