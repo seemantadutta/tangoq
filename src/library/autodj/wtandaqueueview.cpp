@@ -304,7 +304,8 @@ void WTandaQueueView::paintEvent(QPaintEvent* pEvent) {
     QPen activePausePen(QColor(0xff, 0x66, 0x66));
     activePausePen.setWidth(3);
     for (int row = firstRow; row <= lastRow; ++row) {
-        const int sourceRow = pModel->sourceRowForVisibleRow(row);
+        // A collapsed tanda's header carries its last track's line (#84).
+        const int sourceRow = pModel->pauseSourceRowForVisibleRow(row);
         if (sourceRow < 0) {
             continue;
         }

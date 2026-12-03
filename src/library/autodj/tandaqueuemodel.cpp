@@ -493,6 +493,22 @@ int TandaQueueModel::sourceRowForVisibleRow(int proxyRow) const {
     return pRow && pRow->kind == RowKind::Track ? pRow->sourceRow : -1;
 }
 
+int TandaQueueModel::pauseSourceRowForVisibleRow(int proxyRow) const {
+    const VisibleRow* pRow = visibleRow(proxyRow);
+    if (!pRow) {
+        return -1;
+    }
+    if (pRow->kind == RowKind::Track) {
+        return pRow->sourceRow;
+    }
+    const TandaSpan* pSpan = m_pState->spanById(pRow->tandaId);
+    if (!pSpan || !showsCollapsed(*pSpan)) {
+        return -1;
+    }
+    const QList<int> rows = sourceRowsOf(*pSpan);
+    return rows.isEmpty() ? -1 : *std::max_element(rows.cbegin(), rows.cend());
+}
+
 int TandaQueueModel::disclosureColumn() const {
     const int positionColumn =
             m_pPlaylistModel->fieldIndex(PLAYLISTTRACKSTABLE_POSITION);
