@@ -271,6 +271,16 @@ void Tooltips::addStandardTooltips() {
     add("show_beatgrid_controls")
             << tr("Show/hide the beatgrid controls section");
 
+    // TangoQ's skin settings menu.
+    add("show_rate_controls")
+            << tr("Rate Controls")
+            << tr("Show/hide the rate (tempo) slider on each deck.");
+
+    add("show_rate_control_buttons")
+            << tr("Rate Adjust Buttons")
+            << tr("Show/hide the buttons that nudge the rate up and down.")
+            << tr("Available when Rate Controls are shown.");
+
     add("show_library")
             << tr("Show Library")
             << tr("Show or hide the track library.");
