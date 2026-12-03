@@ -96,6 +96,12 @@ class BaseTrackTableModel : public QAbstractTableModel, public TrackModel {
     bool isPauseAfterRow(int row) const;
     /// Drops the mark once it has fired, or when the track is skipped past.
     void clearPauseAfterRow(int row);
+    /// Marks the tracks on these rows as performances, or, when every one of
+    /// them already is, sets them back to ordinary tracks. A performance has a
+    /// pause before it (a pause after the row above) and a pause after it.
+    /// Setting it back drops those pauses, except one that a neighbouring
+    /// performance still needs.
+    void togglePerformanceRows(const QList<int>& rows);
     /// Transient UI marker for a pause-after rule that has fired. The original
     /// rule is consumed so resume does not stop again; this keeps the paused row
     /// visible while Auto DJ is waiting for the DJ to continue.

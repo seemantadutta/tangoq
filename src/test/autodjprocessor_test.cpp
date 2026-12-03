@@ -16,6 +16,7 @@
 #include "control/controlpushbutton.h"
 #include "engine/engine.h"
 #include "library/autodj/cortinaregistry.h"
+#include "library/autodj/performanceregistry.h"
 #include "library/dao/trackschema.h"
 #include "library/playlisttablemodel.h"
 #include "mixer/basetrackplayer.h"
@@ -401,6 +402,93 @@ TEST_F(AutoDJProcessorTest, PauseAfter_MarkAppliesToACortinaLikeAnyOtherRow) {
 
     CortinaRegistry::instance().unmark(cortinaId);
     ControlObject::set(ConfigKey("[AutoDJ]", "keep_queue"), 0.0);
+}
+
+// #74: several tracks can be marked as performances at once. Each one gets a
+// pause before it (after the row above) and a pause after it.
+class PerformanceRowsTest : public AutoDJProcessorTest {
+  protected:
+    void SetUp() override {
+        AutoDJProcessorTest::SetUp();
+        const QStringList locations = {kTrackLocationTest,
+                kTrackLocationTest2,
+                QStringLiteral("id3-test-data/cover-test-vbr.mp3"),
+                QStringLiteral("id3-test-data/artist.mp3"),
+                QStringLiteral("id3-test-data/empty.mp3")};
+        m_pModel = pProcessor->getTableModel();
+        for (const QString& location : locations) {
+            const TrackId id = addTrackToCollection(location);
+            ASSERT_TRUE(id.isValid());
+            m_ids.append(id);
+            m_pModel->appendTrack(id);
+        }
+        ASSERT_EQ(5, m_pModel->rowCount());
+    }
+    void TearDown() override {
+        for (const TrackId& id : std::as_const(m_ids)) {
+            PerformanceRegistry::instance().unmark(id);
+            CortinaRegistry::instance().unmark(id);
+        }
+        AutoDJProcessorTest::TearDown();
+    }
+    bool isPerformance(int row) const {
+        return PerformanceRegistry::instance().contains(m_ids[row]);
+    }
+    QList<int> pauses() const {
+        QList<int> rows;
+        for (int row = 0; row < m_pModel->rowCount(); ++row) {
+            if (m_pModel->isPauseAfterRow(row)) {
+                rows.append(row);
+            }
+        }
+        return rows;
+    }
+    PlaylistTableModel* m_pModel{};
+    QList<TrackId> m_ids;
+};
+
+TEST_F(PerformanceRowsTest, MarksAndUnmarksRowsApart) {
+    m_pModel->togglePerformanceRows({1, 3});
+    EXPECT_TRUE(isPerformance(1));
+    EXPECT_TRUE(isPerformance(3));
+    EXPECT_FALSE(isPerformance(2));
+    EXPECT_EQ(QList<int>({0, 1, 2, 3}), pauses());
+
+    m_pModel->togglePerformanceRows({1, 3});
+    EXPECT_FALSE(isPerformance(1));
+    EXPECT_FALSE(isPerformance(3));
+    EXPECT_EQ(QList<int>(), pauses());
+}
+
+TEST_F(PerformanceRowsTest, MarksAndUnmarksAdjacentRows) {
+    m_pModel->togglePerformanceRows({1, 2, 3});
+    EXPECT_EQ(QList<int>({0, 1, 2, 3}), pauses());
+    m_pModel->togglePerformanceRows({1, 2, 3});
+    EXPECT_EQ(QList<int>(), pauses());
+}
+
+TEST_F(PerformanceRowsTest, TheFirstRowHasNoPauseBefore) {
+    m_pModel->togglePerformanceRows({0, 1});
+    EXPECT_EQ(QList<int>({0, 1}), pauses());
+}
+
+TEST_F(PerformanceRowsTest, AMixedSelectionMarksAll) {
+    m_pModel->togglePerformanceRows({1});
+    CortinaRegistry::instance().mark(m_ids[3]);
+    m_pModel->togglePerformanceRows({1, 3});
+    EXPECT_TRUE(isPerformance(1));
+    EXPECT_TRUE(isPerformance(3));
+    EXPECT_FALSE(CortinaRegistry::instance().contains(m_ids[3]));
+    EXPECT_EQ(QList<int>({0, 1, 2, 3}), pauses());
+}
+
+TEST_F(PerformanceRowsTest, UnmarkingOneKeepsTheNeighboursPauses) {
+    m_pModel->togglePerformanceRows({1, 2});
+    m_pModel->togglePerformanceRows({2});
+    EXPECT_TRUE(isPerformance(1));
+    EXPECT_FALSE(isPerformance(2));
+    // Row 1 still needs its pause before (after row 0) and after (after row 1).
+    EXPECT_EQ(QList<int>({0, 1}), pauses());
 }
 
 TEST_F(AutoDJProcessorTest, PauseAfter_EveryDeckHoldingAMarkedRowIsNamed) {

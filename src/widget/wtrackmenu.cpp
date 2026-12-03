@@ -1154,27 +1154,36 @@ void WTrackMenu::updateMenus() {
         }
     }
 
-    // The performance-track toggle: same scoping as the cortina toggle, but it
-    // also inserts pauses around the track, which are positional, so restrict it
-    // to a single row like the pause-after mark. The label flips to "Set as
-    // Track" once the row is a performance track.
+    // The performance-track toggle: same scoping as the cortina toggle. It also
+    // inserts pauses around each track, which follow their rows. Like the
+    // cortina toggle, it marks every selected track unless all of them already
+    // are performances, and then the label reads "Set as Track" (#74).
     {
         const bool tangoMode = ControlObject::get(ConfigKey(
                                        QStringLiteral("[AutoDJ]"),
                                        QStringLiteral("keep_queue"))) > 0.0;
         auto* pTableModel = baseTableModel(m_pTrackModel);
-        const bool singleRow = m_trackIndexList.size() == 1;
-        const QModelIndex baseIndex = singleRow
-                ? baseTableIndex(m_pTrackModel, m_trackIndexList.first())
-                : QModelIndex();
+        bool allPerformances = !m_trackIndexList.isEmpty();
+        bool allValid = !m_trackIndexList.isEmpty();
+        if (pTableModel) {
+            for (const QModelIndex& index : std::as_const(m_trackIndexList)) {
+                const QModelIndex baseIndex = baseTableIndex(m_pTrackModel, index);
+                if (!baseIndex.isValid()) {
+                    allValid = false;
+                    break;
+                }
+                if (!PerformanceRegistry::instance().contains(
+                            pTableModel->getTrackId(baseIndex))) {
+                    allPerformances = false;
+                }
+            }
+        }
         const bool show = tangoMode && isCortinaList() &&
-                m_cortinaToggleAllowed && pTableModel && baseIndex.isValid() &&
+                m_cortinaToggleAllowed && pTableModel && allValid &&
                 !selectionContainsPlayingTrack();
         m_pPerformanceToggleAct->setVisible(show);
         if (show) {
-            const bool isPerformance = PerformanceRegistry::instance().contains(
-                    pTableModel->getTrackId(baseIndex));
-            m_pPerformanceToggleAct->setText(isPerformance
+            m_pPerformanceToggleAct->setText(allPerformances
                             ? tr("Set as Track")
                             : tr("Set as Performance Track"));
         }
@@ -3302,43 +3311,18 @@ void WTrackMenu::slotTogglePerformance() {
     if (selectionContainsPlayingTrack()) {
         return;
     }
-    // The pause this inserts is positional, so act on the one row updateMenus()
-    // offered this for.
     auto* pTableModel = baseTableModel(m_pTrackModel);
-    if (!pTableModel || m_trackIndexList.size() != 1) {
+    if (!pTableModel) {
         return;
     }
-    const QModelIndex baseIndex =
-            baseTableIndex(m_pTrackModel, m_trackIndexList.first());
-    if (!baseIndex.isValid()) {
-        return;
-    }
-    const TrackId trackId = pTableModel->getTrackId(baseIndex);
-    // "Pause before" is a pause after the preceding row; -1 when the performance
-    // is the first row, where there is nothing to pause after.
-    const int row = baseIndex.row();
-    const int beforeRow = row - 1;
-    if (PerformanceRegistry::instance().contains(trackId)) {
-        // Performance track -> ordinary track: drop the mark and both pauses it
-        // added (before and after).
-        PerformanceRegistry::instance().unmark(trackId);
-        pTableModel->clearPauseAfterRow(row);
-        if (beforeRow >= 0) {
-            pTableModel->clearPauseAfterRow(beforeRow);
-        }
-    } else {
-        // Mark as a performance track: mutually exclusive with cortina, and stop
-        // the set before AND after it so the DJ can announce the one-off, play
-        // it, then bring dancers back.
-        CortinaRegistry::instance().unmark(trackId);
-        PerformanceRegistry::instance().mark(trackId);
-        if (!pTableModel->isPauseAfterRow(row)) {
-            pTableModel->togglePauseAfterRow(row);
-        }
-        if (beforeRow >= 0 && !pTableModel->isPauseAfterRow(beforeRow)) {
-            pTableModel->togglePauseAfterRow(beforeRow);
+    QList<int> rows;
+    for (const QModelIndex& index : std::as_const(m_trackIndexList)) {
+        const QModelIndex baseIndex = baseTableIndex(m_pTrackModel, index);
+        if (baseIndex.isValid() && !rows.contains(baseIndex.row())) {
+            rows.append(baseIndex.row());
         }
     }
+    pTableModel->togglePerformanceRows(rows);
 }
 
 void WTrackMenu::slotResetAutoDJQueueState() {
