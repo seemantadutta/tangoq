@@ -508,6 +508,9 @@ void SetlogFeature::slotJoinWithPrevious() {
                 m_pLibrary->trackCollectionManager()->internalCollection()->database(),
                 clickedPlaylistId,
                 previousPlaylistId);
+        tangoSessionJoined(
+                m_pLibrary->trackCollectionManager()->internalCollection()->database(),
+                previousPlaylistId);
         m_playlistDao.deletePlaylist(clickedPlaylistId);
     }
 }
@@ -807,6 +810,15 @@ void SetlogFeature::markTangoSessionEnded(const QSqlDatabase& database, int play
     const QString key = sessionKey(database, playlistId);
     if (!key.isEmpty()) {
         SettingsDAO(database).setValue(kEndedSessionKey, key);
+    }
+}
+
+// static
+void SetlogFeature::tangoSessionJoined(const QSqlDatabase& database, int playlistId) {
+    SettingsDAO settings(database);
+    const QString ended = settings.getValue(kEndedSessionKey);
+    if (!ended.isEmpty() && ended == sessionKey(database, playlistId)) {
+        settings.setValue(kEndedSessionKey, QString());
     }
 }
 

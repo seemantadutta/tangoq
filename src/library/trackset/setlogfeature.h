@@ -53,6 +53,10 @@ class SetlogFeature : public BasePlaylistFeature {
     /// reset", or "Finish current and start new"), so it is not continued.
     static void markTangoSessionEnded(const QSqlDatabase& database, int playlistId);
 
+    /// Called after a later session was joined into this one. Joining undoes a
+    /// split, so if this session was ended on purpose, it no longer is.
+    static void tangoSessionJoined(const QSqlDatabase& database, int playlistId);
+
   public slots:
     void onRightClick(const QPoint& globalPos) override;
     void onRightClickChild(const QPoint& globalPos, const QModelIndex& index) override;

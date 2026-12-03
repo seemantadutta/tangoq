@@ -104,6 +104,41 @@ TEST_F(SetlogFeatureTest, ASessionEndedOnPurposeIsNotContinued) {
                     database(), utc(QStringLiteral("2026-10-11 04:10:00"))));
 }
 
+TEST_F(SetlogFeatureTest, JoiningASessionEndedOnPurposeContinuesIt) {
+    // "Finish current and start new" ends the first session on purpose, and
+    // the rest of the tanda plays in a second one.
+    const int first = sessionPlayedAt(
+            QStringLiteral("2026-10-11 03:30:00"), QStringLiteral("2026-10-11 01:00:00"));
+    SetlogFeature::markTangoSessionEnded(database(), first);
+    const int second = sessionPlayedAt(
+            QStringLiteral("2026-10-11 03:40:00"), QStringLiteral("2026-10-11 03:35:00"));
+
+    // "Join with previous" moves the second session into the first.
+    ASSERT_TRUE(playlistDao().copyPlaylistTracks(second, first));
+    SetlogFeature::tangoSessionJoined(database(), first);
+    playlistDao().deletePlaylist(second);
+
+    // The join undid the split, so a restart continues the joined session.
+    EXPECT_EQ(first,
+            SetlogFeature::tangoSessionToContinue(
+                    database(), utc(QStringLiteral("2026-10-11 03:50:00"))));
+}
+
+TEST_F(SetlogFeatureTest, JoiningAnotherSessionKeepsTheEndedOne) {
+    // Only the session the join keeps loses its mark.
+    const int older = sessionPlayedAt(
+            QStringLiteral("2026-10-11 01:30:00"), QStringLiteral("2026-10-11 01:00:00"));
+    const int ended = sessionPlayedAt(
+            QStringLiteral("2026-10-11 03:40:00"), QStringLiteral("2026-10-11 02:00:00"));
+    SetlogFeature::markTangoSessionEnded(database(), ended);
+
+    SetlogFeature::tangoSessionJoined(database(), older);
+
+    EXPECT_EQ(kInvalidPlaylistId,
+            SetlogFeature::tangoSessionToContinue(
+                    database(), utc(QStringLiteral("2026-10-11 03:50:00"))));
+}
+
 TEST_F(SetlogFeatureTest, ALockedSessionIsNotContinued) {
     const int session = sessionPlayedAt(
             QStringLiteral("2026-10-11 03:40:00"), QStringLiteral("2026-10-11 01:00:00"));
