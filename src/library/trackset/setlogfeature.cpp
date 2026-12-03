@@ -246,10 +246,12 @@ void SetlogFeature::onRightClickChild(const QPoint& globalPos, const QModelIndex
             // The very first (oldest) setlog cannot be joint
             menu.addAction(m_pJoinWithPreviousAction);
         }
-        if (playlistId == m_currentPlaylistId) {
-            // Todays playlists can change !
+        if (playlistId == sessionShownAsCurrent()) {
+            // Todays playlists can change ! After a restart this is the
+            // session the next track would continue, so the DJ can start a
+            // new one on purpose before playing.
             m_pStartNewPlaylist->setEnabled(
-                    m_playlistDao.tracksInPlaylist(m_currentPlaylistId) > 0);
+                    m_playlistDao.tracksInPlaylist(playlistId) > 0);
             menu.addAction(m_pStartNewPlaylist);
         }
         menu.addSeparator();
@@ -384,7 +386,9 @@ QModelIndex SetlogFeature::constructChildModel(int selectedId) {
 }
 
 void SetlogFeature::decorateChild(TreeItem* item, int playlistId) {
-    if (playlistId == m_currentPlaylistId) {
+    // After a restart, the session the next track would continue is shown as
+    // current before anything plays.
+    if (playlistId == sessionShownAsCurrent()) {
         item->setIcon(QIcon(":/images/library/ic_library_history_current.svg"));
     } else if (m_playlistDao.isPlaylistLocked(playlistId)) {
         item->setIcon(QIcon(":/images/library/ic_library_locked.svg"));
@@ -400,10 +404,17 @@ void SetlogFeature::slotGetNewPlaylist() {
     if (isTangoHistory()) {
         // The next track TangoQ plays opens the new session, named after the
         // time it starts.
+        const int endedPlaylistId = sessionShownAsCurrent();
         markTangoSessionEnded(
                 m_pLibrary->trackCollectionManager()->internalCollection()->database(),
-                m_currentPlaylistId);
-        closeTangoSession();
+                endedPlaylistId);
+        m_shownAsCurrentCheckedMs = 0;
+        if (m_currentPlaylistId != kInvalidPlaylistId) {
+            closeTangoSession();
+        } else if (endedPlaylistId != kInvalidPlaylistId) {
+            // Not open yet: just redraw it without the current mark.
+            updateChildModel(QSet<int>{endedPlaylistId});
+        }
         return;
     }
 
@@ -803,6 +814,16 @@ int SetlogFeature::tangoSessionToContinue(
 }
 
 // static
+int SetlogFeature::tangoSessionShownAsCurrent(const QSqlDatabase& database,
+        int openPlaylistId,
+        const QDateTime& nowUtc) {
+    if (openPlaylistId != kInvalidPlaylistId) {
+        return openPlaylistId;
+    }
+    return tangoSessionToContinue(database, nowUtc);
+}
+
+// static
 void SetlogFeature::markTangoSessionEnded(const QSqlDatabase& database, int playlistId) {
     if (playlistId == kInvalidPlaylistId) {
         return;
@@ -920,6 +941,26 @@ void SetlogFeature::slotTangoSetReset() {
                 m_currentPlaylistId);
         closeTangoSession();
     }
+}
+
+int SetlogFeature::sessionShownAsCurrent() const {
+    if (!isTangoHistory()) {
+        return m_currentPlaylistId;
+    }
+    if (m_currentPlaylistId != kInvalidPlaylistId) {
+        return m_currentPlaylistId;
+    }
+    // The sidebar asks once per session while it redraws, so look it up at
+    // most once a second.
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+    if (nowMs - m_shownAsCurrentCheckedMs > 1000) {
+        m_shownAsCurrentCheckedMs = nowMs;
+        m_shownAsCurrentId = tangoSessionShownAsCurrent(
+                m_pLibrary->trackCollectionManager()->internalCollection()->database(),
+                kInvalidPlaylistId,
+                QDateTime::currentDateTimeUtc());
+    }
+    return m_shownAsCurrentId;
 }
 
 void SetlogFeature::closeTangoSession() {

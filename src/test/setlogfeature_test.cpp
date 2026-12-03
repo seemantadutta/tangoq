@@ -104,6 +104,28 @@ TEST_F(SetlogFeatureTest, ASessionEndedOnPurposeIsNotContinued) {
                     database(), utc(QStringLiteral("2026-10-11 04:10:00"))));
 }
 
+TEST_F(SetlogFeatureTest, BeforeTheFirstPlayTheSessionToContinueIsShownAsCurrent) {
+    // After a restart within the hour, no session is open yet. The one that
+    // the next track would continue is shown as current, so the DJ can finish
+    // it and start a new one.
+    const int session = sessionPlayedAt(
+            QStringLiteral("2026-10-11 03:40:00"), QStringLiteral("2026-10-11 01:00:00"));
+    const QDateTime now = utc(QStringLiteral("2026-10-11 03:50:00"));
+    EXPECT_EQ(session,
+            SetlogFeature::tangoSessionShownAsCurrent(database(), kInvalidPlaylistId, now));
+
+    // An open session is always the current one.
+    EXPECT_EQ(session + 100,
+            SetlogFeature::tangoSessionShownAsCurrent(database(), session + 100, now));
+
+    // Finished on purpose: nothing is current, and the next track opens a
+    // new session.
+    SetlogFeature::markTangoSessionEnded(database(), session);
+    EXPECT_EQ(kInvalidPlaylistId,
+            SetlogFeature::tangoSessionShownAsCurrent(database(), kInvalidPlaylistId, now));
+    EXPECT_EQ(kInvalidPlaylistId, SetlogFeature::tangoSessionToContinue(database(), now));
+}
+
 TEST_F(SetlogFeatureTest, JoiningASessionEndedOnPurposeContinuesIt) {
     // "Finish current and start new" ends the first session on purpose, and
     // the rest of the tanda plays in a second one.
