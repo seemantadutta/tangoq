@@ -2343,6 +2343,7 @@ if(BUILD_TESTING)
     src/test/tandaqueuestate_test.cpp
     src/test/taglibtest.cpp
     src/test/playedtandas_test.cpp
+    src/test/stareditor_test.cpp
     src/test/tangoplay_test.cpp
     src/test/tangoqschema_test.cpp
     src/test/trackdao_test.cpp

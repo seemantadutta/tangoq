@@ -97,8 +97,21 @@ bool StarEditor::eventFilter(QObject* obj, QEvent* event) {
         resetRating();
         break;
     }
+    case QEvent::MouseButtonPress: {
+        // TangoQ (#80): note whether the row was already selected before this
+        // press selects it. Only then does the click set the rating.
+        const QItemSelectionModel* pSelection = m_pTableView->selectionModel();
+        m_rateOnRelease = pSelection && pSelection->isRowSelected(m_index.row(), m_index.parent());
+        break;
+    }
     case QEvent::MouseButtonRelease: {
-        emit editingFinished();
+        if (m_rateOnRelease) {
+            emit editingFinished();
+        } else {
+            // The click only selected the row: keep the stored rating.
+            resetRating();
+        }
+        m_rateOnRelease = false;
         break;
     }
     case QEvent::MouseMove: {

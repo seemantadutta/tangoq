@@ -49,4 +49,6 @@ class StarEditor : public QWidget {
     QColor m_focusBorderColor;
     StarRating m_starRating;
     int m_starCount;
+    // Whether the row was selected when the mouse button went down (#80).
+    bool m_rateOnRelease{false};
 };
