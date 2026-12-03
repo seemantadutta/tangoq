@@ -10,11 +10,8 @@ import pathlib
 import struct
 import subprocess
 import tempfile
-import zlib
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-RES = ROOT / "res"
-WIX_IMAGES = ROOT / "packaging/wix/images"
+RES = pathlib.Path(__file__).resolve().parent.parent / "res"
 STICKER = RES / "images/tangoq_dev_sticker.svg"
 MAC_ICON = RES / "osx/tangoq_icon.svg"
 APP_ICON = RES / "images/icons/scalable/apps/tangoq.svg"
@@ -76,107 +73,7 @@ def write_icns(svg, path):
         )
 
 
-def read_png_rgba(png):
-    """Return (width, height, rows of RGBA bytes) of an 8-bit RGBA PNG."""
-    pos, idat = 8, b""
-    while pos < len(png):
-        length, kind = struct.unpack(">I4s", png[pos : pos + 8])
-        data = png[pos + 8 : pos + 8 + length]
-        if kind == b"IHDR":
-            width, height, depth, color = struct.unpack(">IIBB", data[:10])
-            assert depth == 8 and color == 6, "rsvg-convert writes 8-bit RGBA"
-        elif kind == b"IDAT":
-            idat += data
-        pos += 12 + length
-    raw, stride, rows, prev = zlib.decompress(idat), width * 4, [], None
-    for y in range(height):
-        kind = raw[y * (stride + 1)]
-        line = bytearray(raw[y * (stride + 1) + 1 : (y + 1) * (stride + 1)])
-        prev = prev or bytearray(stride)
-        for i in range(stride):
-            a = line[i - 4] if i >= 4 else 0
-            b = prev[i]
-            c = prev[i - 4] if i >= 4 else 0
-            if kind == 1:
-                line[i] = (line[i] + a) & 255
-            elif kind == 2:
-                line[i] = (line[i] + b) & 255
-            elif kind == 3:
-                line[i] = (line[i] + (a + b) // 2) & 255
-            elif kind == 4:
-                p = a + b - c
-                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
-                pred = a if pa <= pb and pa <= pc else (b if pb <= pc else c)
-                line[i] = (line[i] + pred) & 255
-        rows.append(line)
-        prev = line
-    return width, height, rows
-
-
-def sticker_on_bmp(source, target, x, y, width, shift=None):
-    """Copy a 24-bit BMP with the sticker drawn on it at (x, y).
-
-    shift is (first column, last column, distance): those columns move left by
-    the distance first, and the columns they leave are filled with white.
-    """
-    bmp = bytearray(source.read_bytes())
-    offset = struct.unpack("<I", bmp[10:14])[0]
-    bmp_width, bmp_height = struct.unpack("<ii", bmp[18:26])
-    assert struct.unpack("<H", bmp[28:30])[0] == 24, "a 24-bit BMP"
-    stride = (bmp_width * 3 + 3) & ~3
-    if shift:
-        first, last, distance = shift
-        for row in range(bmp_height):
-            start = offset + row * stride
-            moved = bmp[start + first * 3 : start + (last + 1) * 3]
-            bmp[
-                start
-                + (first - distance) * 3 : start
-                + (last + 1 - distance) * 3
-            ] = moved
-            white = b"\xff" * (distance * 3)
-            bmp[start + (last + 1 - distance) * 3 : start + (last + 1) * 3] = (
-                white
-            )
-    sticker = STICKER.read_text(encoding="utf-8")
-    height = round(width * 104 / 240)
-    png = subprocess.run(
-        ["rsvg-convert", "-w", str(width), "-h", str(height)],
-        input=sticker.encode("utf-8"),
-        stdout=subprocess.PIPE,
-        check=True,
-    ).stdout
-    w, h, rows = read_png_rgba(png)
-    for sy in range(h):
-        # BMP rows are stored bottom up.
-        row = offset + (bmp_height - 1 - (y + sy)) * stride
-        for sx in range(w):
-            r, g, b, a = rows[sy][sx * 4 : sx * 4 + 4]
-            if a == 0:
-                continue
-            i = row + (x + sx) * 3
-            for k, value in enumerate((b, g, r)):
-                bmp[i + k] = (value * a + bmp[i + k] * (255 - a)) // 255
-    target.write_bytes(bytes(bmp))
-
-
 def main():
-    # The Windows installer's images, so that they read "TangoQ DEV": below
-    # the name in the dark panel, which is too narrow for it to sit beside, and
-    # after the logo in the banner, which moves left to make room. The
-    # banner's left side holds the page title.
-    sticker_on_bmp(
-        WIX_IMAGES / "dialog.bmp", WIX_IMAGES / "dialog_dev.bmp", 55, 246, 56
-    )
-    sticker_on_bmp(
-        WIX_IMAGES / "banner.bmp",
-        WIX_IMAGES / "banner_dev.bmp",
-        426,
-        18,
-        52,
-        shift=(326, 478, 60),
-    )
-
     write_icns(
         with_sticker(MAC_ICON, 84, 92, 2.1), RES / "osx/application_dev.icns"
     )
