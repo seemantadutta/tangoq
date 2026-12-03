@@ -55,6 +55,8 @@ class BasePlaylistFeature : public BaseTrackSetFeature {
     virtual void slotPlaylistContentOrLockChanged(const QSet<int>& playlistIds) = 0;
     virtual void slotPlaylistTableRenamed(int playlistId, const QString& newName) = 0;
     void slotCreatePlaylist();
+    /// Asks for playlist files and makes a new playlist from each one.
+    void slotCreateImportPlaylist();
     void renameItem(const QModelIndex& index) override;
     void deleteItem(const QModelIndex& index) override;
 
@@ -68,7 +70,6 @@ class BasePlaylistFeature : public BaseTrackSetFeature {
     void slotTogglePlaylistLock();
     void slotImportPlaylist();
     void slotImportPlaylistFile(const QString& playlistFile, int playlistId);
-    void slotCreateImportPlaylist();
     void slotExportPlaylist();
     // Copy all of the tracks in a playlist to a new directory.
     void slotExportTrackFiles();

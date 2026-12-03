@@ -606,6 +606,10 @@ void Library::slotCreatePlaylist() {
     m_pPlaylistFeature->slotCreatePlaylist();
 }
 
+void Library::slotImportPlaylist() {
+    m_pPlaylistFeature->slotCreateImportPlaylist();
+}
+
 void Library::slotCreateCrate() {
     m_pCrateFeature->slotCreateCrate();
 }

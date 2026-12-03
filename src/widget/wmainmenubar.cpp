@@ -196,6 +196,17 @@ void WMainMenuBar::initialize() {
     connect(pLibraryCreatePlaylist, &QAction::triggered, this, &WMainMenuBar::createPlaylist);
     pLibraryMenu->addAction(pLibraryCreatePlaylist);
 
+    // TangoQ: bring a playlist file (.m3u, .m3u8, .pls, .csv) in as a new
+    // playlist. Before this, import was only in the Playlists heading's menu,
+    // where a new DJ did not find it.
+    QString importPlaylistTitle = tr("&Import Playlist...");
+    QString importPlaylistText = tr("Create a new playlist from a playlist file");
+    auto* pLibraryImportPlaylist = new QAction(importPlaylistTitle, this);
+    pLibraryImportPlaylist->setStatusTip(importPlaylistText);
+    pLibraryImportPlaylist->setWhatsThis(buildWhatsThis(importPlaylistTitle, importPlaylistText));
+    connect(pLibraryImportPlaylist, &QAction::triggered, this, &WMainMenuBar::importPlaylist);
+    pLibraryMenu->addAction(pLibraryImportPlaylist);
+
     QString createCrateTitle = tr("Create New &Crate");
     QString createCrateText = tr("Create a new crate");
     auto* pLibraryCreateCrate = new QAction(createCrateTitle, this);

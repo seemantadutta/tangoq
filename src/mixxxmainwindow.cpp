@@ -1070,6 +1070,11 @@ void MixxxMainWindow::connectMenuBar() {
                 m_pCoreServices->getLibrary().get(),
                 &Library::slotCreatePlaylist,
                 Qt::UniqueConnection);
+        connect(m_pMenuBar,
+                &WMainMenuBar::importPlaylist,
+                m_pCoreServices->getLibrary().get(),
+                &Library::slotImportPlaylist,
+                Qt::UniqueConnection);
     }
 
 #ifdef __ENGINEPRIME__
