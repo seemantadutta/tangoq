@@ -4140,6 +4140,15 @@ set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/seemantadutta/tangoq")
 # "TangoQ-<version>-Darwin"; this is the title the user sees on the install
 # window. Ignored by the non-DMG generators.
 set(CPACK_DMG_VOLUME_NAME "${TANGOQ_APP_NAME}")
+# The mounted DMG shows the app's icon (the Dev icon for TangoQ Dev) instead
+# of CPack's default disk icon. DragNDrop uses CPACK_PACKAGE_ICON for this.
+if(APPLE)
+  if(TANGOQ_RELEASE_BUILD)
+    set(CPACK_PACKAGE_ICON "${CMAKE_CURRENT_SOURCE_DIR}/res/osx/application.icns")
+  else()
+    set(CPACK_PACKAGE_ICON "${CMAKE_CURRENT_SOURCE_DIR}/res/osx/application_dev.icns")
+  endif()
+endif()
 set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
 set(CPACK_RESOURCE_FILE_README "${CMAKE_CURRENT_SOURCE_DIR}/README.md")
 set(CPACK_STRIP_FILES ON)
@@ -4251,8 +4260,14 @@ set(CPACK_WIX_PROPERTY_ARPHELPLINK "${CPACK_PACKAGE_HOMEPAGE_URL}")
 # no tangoq.exe is left. All TangoQ files live in its own folder, so forcing
 # the overwrite cannot downgrade a shared system file.
 set(CPACK_WIX_PROPERTY_REINSTALLMODE "amus")
-set(CPACK_WIX_UI_BANNER "${CMAKE_CURRENT_SOURCE_DIR}/packaging/wix/images/banner.bmp")
-set(CPACK_WIX_UI_DIALOG "${CMAKE_CURRENT_SOURCE_DIR}/packaging/wix/images/dialog.bmp")
+# TangoQ Dev's installer shows the DEV sticker (tools/make_dev_logos.py).
+if(TANGOQ_RELEASE_BUILD)
+  set(CPACK_WIX_UI_BANNER "${CMAKE_CURRENT_SOURCE_DIR}/packaging/wix/images/banner.bmp")
+  set(CPACK_WIX_UI_DIALOG "${CMAKE_CURRENT_SOURCE_DIR}/packaging/wix/images/dialog.bmp")
+else()
+  set(CPACK_WIX_UI_BANNER "${CMAKE_CURRENT_SOURCE_DIR}/packaging/wix/images/banner_dev.bmp")
+  set(CPACK_WIX_UI_DIALOG "${CMAKE_CURRENT_SOURCE_DIR}/packaging/wix/images/dialog_dev.bmp")
+endif()
 
 set(CPACK_PROJECT_CONFIG_FILE "${CMAKE_SOURCE_DIR}/packaging/CPackConfig.cmake" )
 
