@@ -49,6 +49,13 @@ class SetlogFeature : public BasePlaylistFeature {
     static int tangoSessionToContinue(
             const QSqlDatabase& database, const QDateTime& nowUtc);
 
+    /// The session the History sidebar shows as current: the open one, or
+    /// before the first play after a restart, the one the next track would
+    /// continue. kInvalidPlaylistId when there is none.
+    static int tangoSessionShownAsCurrent(const QSqlDatabase& database,
+            int openPlaylistId,
+            const QDateTime& nowUtc);
+
     /// Records that the DJ ended this session on purpose ("Eject decks and
     /// reset", or "Finish current and start new"), so it is not continued.
     static void markTangoSessionEnded(const QSqlDatabase& database, int playlistId);
@@ -91,6 +98,10 @@ class SetlogFeature : public BasePlaylistFeature {
     void logPlayedTrack(const TrackPointer& pTrack);
     // TangoQ history replaces the stock logging rule; see slotTangoTrackStarted().
     bool isTangoHistory() const;
+    /// See tangoSessionShownAsCurrent().
+    int sessionShownAsCurrent() const;
+    mutable int m_shownAsCurrentId{-1};
+    mutable qint64 m_shownAsCurrentCheckedMs{0};
     void closeTangoSession();
     // The model to show for a History session: with its tandas, as they
     // were played, or the plain list when it has none.
