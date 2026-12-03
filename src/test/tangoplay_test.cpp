@@ -434,6 +434,45 @@ TEST_F(TangoPlayTest, HistoryTandasCollapseAndKeepTheirState) {
     EXPECT_EQ(5, model.rowCount());
 }
 
+TEST_F(TangoPlayTest, APauseAfterATandaShowsOnItsHeaderWhenCollapsed) {
+    // #84: a performance right after a tanda puts its "pause before" on the
+    // tanda's last track. When the tanda is collapsed that track has no row,
+    // so the header must carry the line instead.
+    const int session = newSession(QDateTime(QDate(2026, 12, 3), QTime(21, 0)));
+    TangoPlay tanda;
+    tanda.track = m_pFirst;
+    tanda.tandaId = QUuid::createUuid();
+    tanda.tandaType = static_cast<int>(TandaType::Tango);
+    logPlay(session, tanda);
+    TangoPlay after;
+    after.track = m_pSecond;
+    logPlay(session, after);
+
+    PlaylistTableModel history(nullptr, trackCollectionManager(), "mixxx.db.model.setlog", true);
+    history.selectPlaylist(session);
+    history.select();
+    TandaQueueState state{UserSettingsPointer()};
+    TandaQueueModel model(&history, &state);
+    model.setReadOnly(true);
+    state.showSpans(playlistDao().getTrackIdsInPlaylistOrder(session),
+            playedtandas::historySpans(database(), session));
+    ASSERT_EQ(3, model.rowCount());
+    ASSERT_TRUE(model.isHeaderRow(0));
+    const int tandaLastRow = model.sourceRowForVisibleRow(1);
+    ASSERT_GE(tandaLastRow, 0);
+    history.togglePauseAfterRow(tandaLastRow);
+
+    // Expanded: the line is under the tanda's last track, not its header.
+    EXPECT_EQ(-1, model.pauseSourceRowForVisibleRow(0));
+    EXPECT_EQ(tandaLastRow, model.pauseSourceRowForVisibleRow(1));
+    EXPECT_EQ(model.sourceRowForVisibleRow(2), model.pauseSourceRowForVisibleRow(2));
+
+    // Collapsed: the header stands for the tanda's last track.
+    model.toggleTanda(model.tandaIdForRow(0));
+    ASSERT_EQ(2, model.rowCount());
+    EXPECT_EQ(tandaLastRow, model.pauseSourceRowForVisibleRow(0));
+}
+
 TEST_F(TangoPlayTest, TheHistoryViewShowsHowEachRowWasPlayed) {
     const int session = newSession(QDateTime(QDate(2026, 9, 27), QTime(21, 0)));
     TangoPlay regular;

@@ -72,6 +72,10 @@ class TandaQueueModel final : public QAbstractProxyModel, public TrackModel {
     QUuid tandaIdForRow(int proxyRow) const;
 
     int sourceRowForVisibleRow(int proxyRow) const;
+    /// The source row whose "pause after" line is drawn under this visible
+    /// row: the track itself, or for a collapsed tanda's header, the tanda's
+    /// last track. -1 when there is none.
+    int pauseSourceRowForVisibleRow(int proxyRow) const;
     /// Whether the track on this visible row may be moved (see
     /// AutoDJProcessor::canMoveQueueRow). Tanda header rows answer true.
     bool canMoveVisibleRow(int proxyRow) const;
