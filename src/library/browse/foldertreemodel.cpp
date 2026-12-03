@@ -46,8 +46,12 @@ bool FolderTreeModel::hasChildren(const QModelIndex& parent) const {
         return true;
     }
 
-    // In all other cases the getData() points to a folder
+    // In all other cases the getData() points to a folder, or to a playlist
+    // file, which is a leaf.
     const QString path = pItem->getData().toString();
+    if (BrowseFeature::isPlaylistFileNode(path)) {
+        return false;
+    }
     return directoryHasChildren(path);
 }
 
@@ -99,6 +103,13 @@ bool FolderTreeModel::directoryHasChildren(const QString& path) const {
                 } else if (entry->d_type == DT_DIR) {
                     has_children = true;
                     break;
+                } else if (entry->d_type == DT_REG &&
+                        BrowseFeature::isPlaylistFileName(
+                                QFile::decodeName(entry->d_name))) {
+                    // TangoQ: playlist files are shown as leaves, so a folder
+                    // that holds one can be expanded too.
+                    has_children = true;
+                    break;
                 } else if (entry->d_type == DT_LNK) {
                     // Check if this links to a directory
                     struct stat st;
@@ -124,7 +135,16 @@ bool FolderTreeModel::directoryHasChildren(const QString& path) const {
         // Instead of costly entryInfoList() we use entryList() which doesn't
         // create a QFileInfo cache (only if sort flag is not set!).
         const QStringList all = dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
-        has_children = all.count() > 0;
+        has_children = all.count() > 0 || !BrowseFeature::playlistFilesIn(path).isEmpty();
+    }
+#endif
+
+    // TangoQ: playlist files are shown as leaves (see BrowseFeature), so a
+    // folder that holds one has children too. On Linux and macOS the code
+    // above already looked; Windows only checked for subfolders.
+#if defined(__WINDOWS__)
+    if (!has_children) {
+        has_children = !BrowseFeature::playlistFilesIn(path).isEmpty();
     }
 #endif
 

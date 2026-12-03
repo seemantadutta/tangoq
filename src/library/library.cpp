@@ -154,6 +154,12 @@ Library::Library(
             &TrackCollectionManager::libraryScanFinished,
             m_pBrowseFeature,
             &BrowseFeature::slotLibraryScanFinished);
+    connect(m_pBrowseFeature,
+            &BrowseFeature::importPlaylistFile,
+            m_pPlaylistFeature,
+            [this](const QString& path) {
+                m_pPlaylistFeature->createImportedPlaylists({path});
+            });
     addFeature(m_pBrowseFeature);
 
     // TangoQ leaves Recordings out of the sidebar. Recording still works, and

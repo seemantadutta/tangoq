@@ -511,6 +511,10 @@ void BasePlaylistFeature::slotCreateImportPlaylist() {
     m_pConfig->set(kConfigKeyLastImportExportPlaylistDirectory,
             ConfigValue(fileDirectory.absoluteDir().canonicalPath()));
 
+    createImportedPlaylists(playlistFiles);
+}
+
+void BasePlaylistFeature::createImportedPlaylists(const QStringList& playlistFiles) {
     int lastPlaylistId = kInvalidPlaylistId;
 
     // For each selected element create a different playlist.
@@ -537,7 +541,9 @@ void BasePlaylistFeature::slotCreateImportPlaylist() {
 
         slotImportPlaylistFile(playlistFile, lastPlaylistId);
     }
-    activatePlaylist(lastPlaylistId);
+    if (lastPlaylistId != kInvalidPlaylistId) {
+        activatePlaylist(lastPlaylistId);
+    }
 }
 
 void BasePlaylistFeature::slotExportPlaylist() {

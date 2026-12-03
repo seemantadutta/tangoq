@@ -1,7 +1,9 @@
 #include "library/browse/browsefeature.h"
 
 #include <QAction>
+#include <QDir>
 #include <QFileInfo>
+#include <QIcon>
 #include <QMenu>
 #include <QPushButton>
 #include <QStandardPaths>
@@ -302,6 +304,11 @@ void BrowseFeature::activateChild(const QModelIndex& index) {
     if (path.isEmpty()) {
         return;
     }
+    if (isPlaylistFileNode(path)) {
+        // A playlist file is imported from its right-click menu. The track
+        // list keeps showing its folder.
+        return;
+    }
     if (path == QUICK_LINK_NODE || path == DEVICE_NODE) {
         emit saveModelState();
         // Clear the tracks view
@@ -348,6 +355,14 @@ void BrowseFeature::onRightClickChild(const QPoint& globalPos, const QModelIndex
     m_lastRightClickedIndex = index;
 
     QMenu menu(m_pSidebarWidget);
+
+    if (isPlaylistFileNode(path)) {
+        menu.addAction(tr("Import as Playlist"), this, [this, path] {
+            emit importPlaylistFile(path);
+        });
+        menu.exec(globalPos);
+        return;
+    }
 
     if (pItem->parent()->getData().toString() == QUICK_LINK_NODE ||
             m_quickLinkList.contains(path)) {
@@ -477,6 +492,27 @@ void BrowseFeature::onLazyChildExpandation(const QModelIndex& index) {
     }
 }
 
+// static
+QFileInfoList BrowseFeature::playlistFilesIn(const QString& folderPath) {
+    const auto dirAccess = mixxx::FileAccess(mixxx::FileInfo(folderPath));
+    return dirAccess.info().toQDir().entryInfoList(
+            {QStringLiteral("*.m3u"), QStringLiteral("*.m3u8"), QStringLiteral("*.pls")},
+            QDir::Files | QDir::Readable,
+            QDir::Name | QDir::IgnoreCase);
+}
+
+// static
+bool BrowseFeature::isPlaylistFileName(const QString& fileName) {
+    return fileName.endsWith(QStringLiteral(".m3u"), Qt::CaseInsensitive) ||
+            fileName.endsWith(QStringLiteral(".m3u8"), Qt::CaseInsensitive) ||
+            fileName.endsWith(QStringLiteral(".pls"), Qt::CaseInsensitive);
+}
+
+// static
+bool BrowseFeature::isPlaylistFileNode(const QString& path) {
+    return !path.endsWith(QChar('/')) && isPlaylistFileName(path);
+}
+
 std::vector<std::unique_ptr<TreeItem>> BrowseFeature::getChildDirectoryItems(
         const QString& path) const {
     std::vector<std::unique_ptr<TreeItem>> items;
@@ -504,6 +540,17 @@ std::vector<std::unique_ptr<TreeItem>> BrowseFeature::getChildDirectoryItems(
         items.push_back(std::make_unique<TreeItem>(
                 one.fileName(),
                 QVariant(one.absoluteFilePath() + QStringLiteral("/"))));
+    }
+
+    // TangoQ: playlist files follow the folders as leaves, to be imported as
+    // playlists from their right-click menu. The track list stays tracks only.
+    const QIcon playlistIcon(QStringLiteral(":/images/library/ic_library_playlist.svg"));
+    const QFileInfoList playlists = playlistFilesIn(path);
+    for (const QFileInfo& playlist : playlists) {
+        auto pItem = std::make_unique<TreeItem>(
+                playlist.fileName(), QVariant(playlist.absoluteFilePath()));
+        pItem->setIcon(playlistIcon);
+        items.push_back(std::move(pItem));
     }
 
     return items;
