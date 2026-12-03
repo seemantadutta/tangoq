@@ -4260,7 +4260,8 @@ set(CPACK_WIX_PROPERTY_ARPHELPLINK "${CPACK_PACKAGE_HOMEPAGE_URL}")
 # no tangoq.exe is left. All TangoQ files live in its own folder, so forcing
 # the overwrite cannot downgrade a shared system file.
 set(CPACK_WIX_PROPERTY_REINSTALLMODE "amus")
-# TangoQ Dev's installer shows the DEV sticker (tools/make_dev_logos.py).
+# The installer images, drawn at twice their size by
+# tools/make_installer_images.py. TangoQ Dev's show the DEV sticker.
 if(TANGOQ_RELEASE_BUILD)
   set(CPACK_WIX_UI_BANNER "${CMAKE_CURRENT_SOURCE_DIR}/packaging/wix/images/banner.bmp")
   set(CPACK_WIX_UI_DIALOG "${CMAKE_CURRENT_SOURCE_DIR}/packaging/wix/images/dialog.bmp")
