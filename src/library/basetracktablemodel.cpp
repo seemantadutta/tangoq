@@ -13,7 +13,6 @@
 #include "library/dao/trackschema.h"
 #include "library/starrating.h"
 #include "library/tabledelegates/bpmdelegate.h"
-#include "library/tabledelegates/checkboxdelegate.h"
 #include "library/tabledelegates/colordelegate.h"
 #include "library/tabledelegates/coverartdelegate.h"
 #include "library/tabledelegates/defaultdelegate.h"
@@ -354,8 +353,6 @@ QAbstractItemDelegate* BaseTrackTableModel::delegateForColumn(
         return new StarDelegate(pTableView);
     } else if (index == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_BPM)) {
         return new BPMDelegate(pTableView);
-    } else if (index == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_TIMESPLAYED)) {
-        return new CheckboxDelegate(pTableView, QStringLiteral("LibraryPlayedCheckbox"));
     } else if (PlayerInfo::instance().numPreviewDecks() > 0 &&
             index == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_PREVIEW)) {
         return new PreviewButtonDelegate(pTableView, index);
@@ -1009,13 +1006,8 @@ bool BaseTrackTableModel::setData(
         }
         const auto checked = value.toInt() > 0;
         switch (field) {
-        case ColumnCache::COLUMN_LIBRARYTABLE_TIMESPLAYED: {
-            // Override sets to TIMESPLAYED and redirect them to PLAYED
-            QModelIndex playedIndex = index.sibling(
-                    index.row(),
-                    fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_PLAYED));
-            return setData(playedIndex, checked, Qt::EditRole);
-        }
+        // TangoQ: Played shows the count only and cannot be ticked, so a
+        // click cannot add or remove a play (#99).
         case ColumnCache::COLUMN_LIBRARYTABLE_BPM: {
             QModelIndex bpmLockedIndex = index.sibling(
                     index.row(),
@@ -1343,11 +1335,6 @@ QVariant BaseTrackTableModel::roleValue(
         case ColumnCache::COLUMN_LIBRARYTABLE_PREVIEW:
             boolValue = rawValue;
             break;
-        case ColumnCache::COLUMN_LIBRARYTABLE_TIMESPLAYED:
-            boolValue = rawSiblingValue(
-                    index,
-                    ColumnCache::COLUMN_LIBRARYTABLE_PLAYED);
-            break;
         case ColumnCache::COLUMN_LIBRARYTABLE_BPM:
             boolValue = rawSiblingValue(
                     index,
@@ -1429,6 +1416,8 @@ Qt::ItemFlags BaseTrackTableModel::readWriteFlags(
             column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_COVERART) ||
             column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_DATETIMEADDED) ||
             column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_LAST_PLAYED_AT) ||
+            column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_PLAYED) ||
+            column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_TIMESPLAYED) ||
             column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_DURATION) ||
             column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_FILETYPE) ||
             column == fieldIndex(ColumnCache::COLUMN_TRACKLOCATIONSTABLE_LOCATION) ||
@@ -1438,9 +1427,7 @@ Qt::ItemFlags BaseTrackTableModel::readWriteFlags(
     }
 
     Qt::ItemFlags itemFlags = defaultItemFlags(index);
-    if (column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_PLAYED) ||
-            column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_TIMESPLAYED) ||
-            column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_BPM_LOCK)) {
+    if (column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_BPM_LOCK)) {
         // Checkable cells
         itemFlags |= Qt::ItemIsUserCheckable;
     } else if (column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_BPM)) {
