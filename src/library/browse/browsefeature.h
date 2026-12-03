@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QFileInfoList>
 #include <QObject>
 #include <QPointer>
 #include <QSortFilterProxyModel>
@@ -39,6 +40,13 @@ class BrowseFeature : public LibraryFeature {
 
     void releaseBrowseThread();
 
+    /// The playlist files (.m3u, .m3u8, .pls) in this folder, by name. The
+    /// folder tree shows them as leaves, to be imported as playlists.
+    static QFileInfoList playlistFilesIn(const QString& folderPath);
+    /// Whether this tree node is a playlist file. Folder nodes end with "/".
+    static bool isPlaylistFileNode(const QString& path);
+    static bool isPlaylistFileName(const QString& fileName);
+
   public slots:
     void slotAddQuickLink();
     void slotRemoveQuickLink();
@@ -56,6 +64,8 @@ class BrowseFeature : public LibraryFeature {
     void setRootIndex(const QModelIndex&);
     void requestAddDir(const QString&);
     void scanLibrary();
+    /// Asks for a new playlist made from this playlist file.
+    void importPlaylistFile(const QString& path);
 
   private:
     QString getRootViewHtml() const;

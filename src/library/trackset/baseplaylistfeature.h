@@ -57,6 +57,9 @@ class BasePlaylistFeature : public BaseTrackSetFeature {
     void slotCreatePlaylist();
     /// Asks for playlist files and makes a new playlist from each one.
     void slotCreateImportPlaylist();
+    /// Makes a new playlist from each file, named after it, and shows the
+    /// last one.
+    void createImportedPlaylists(const QStringList& playlistFiles);
     void renameItem(const QModelIndex& index) override;
     void deleteItem(const QModelIndex& index) override;
 
