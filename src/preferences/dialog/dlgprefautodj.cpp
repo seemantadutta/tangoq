@@ -393,8 +393,8 @@ void DlgPrefAutoDJ::updateCortinaHoldLabel() {
         // Fade-in + fade-out exceed the cortina length. The engine clamps at
         // runtime, but surface it so the user can correct the values.
         CortinaHoldLabel->setText(
-                tr("Cortina hold time: 0 s — fade-in + fade-out exceed the "
-                   "cortina length (%1 s)")
+                tr("Cortina hold time: 0 s. Fade-in and fade-out are longer "
+                   "than the cortina (%1 s).")
                         .arg(cortinaLength));
     }
 }

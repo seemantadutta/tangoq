@@ -484,7 +484,7 @@ DlgAbout::DlgAbout()
                                    "TangoQ is built on the work of the Mixxx "
                                    "developers and everyone credited below. The "
                                    "original application is at "
-                                   "<a href=\"%1\">mixxx.org</a> &mdash; please "
+                                   "<a href=\"%1\">mixxx.org</a>. Please "
                                    "consider supporting them with a "
                                    "<a href=\"%2\">donation to Mixxx</a>.<br><br>"
                                    "Like Mixxx, TangoQ is free software, "

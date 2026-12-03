@@ -42,7 +42,7 @@
             <string>Default cortina length</string>
            </property>
            <property name="toolTip">
-            <string>Drives the set-length estimate: the play time&lt;br/&gt;assumed per cortina when TangoQ projects the&lt;br/&gt;set length and end time.&lt;br/&gt;&lt;br/&gt;It is not tied to the transition mode — a&lt;br/&gt;hard-cut cortina still counts this budget, since&lt;br/&gt;TangoQ cannot know how long you will leave it&lt;br/&gt;playing.&lt;br/&gt;&lt;br/&gt;In Cortina Fade mode it doubles as the on-deck&lt;br/&gt;envelope length (fade-in + hold + fade-out).</string>
+            <string>Drives the set-length estimate: the play time&lt;br/&gt;assumed per cortina when TangoQ projects the&lt;br/&gt;set length and end time.&lt;br/&gt;&lt;br/&gt;It is not tied to the transition mode. A&lt;br/&gt;hard-cut cortina still counts this budget, since&lt;br/&gt;TangoQ cannot know how long you will leave it&lt;br/&gt;playing.&lt;br/&gt;&lt;br/&gt;In Cortina Fade mode it doubles as the on-deck&lt;br/&gt;envelope length (fade-in + hold + fade-out).</string>
            </property>
            <property name="buddy">
             <cstring>CortinaLengthSpinBox</cstring>
