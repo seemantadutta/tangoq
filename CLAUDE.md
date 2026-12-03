@@ -172,7 +172,10 @@ driven from Python via ctypes to symbolize. Match the PDB to the dump —
 `build/tangoq.pdb` is overwritten on every relink, and a stale one resolves to
 plausible-looking nonsense rather than failing.
 
-A clean shutdown ends `mixxx.log` with `Mixxx shutdown complete with code 0`. If
-Auto DJ rows come up greyed as played on the next run, the previous run did
-**not** exit cleanly — `TrackDAO::finish()` only runs on the clean path, so play
+A clean shutdown ends the log with `Mixxx shutdown complete with code 0` only
+in builds that log debug messages (`src/main.cpp`). Installed TangoQ and TangoQ
+Dev log Info and above, so their `tangoq.log` ends earlier, with
+`GlobalTrackCache - Destroying instance`, even after a clean quit. The surer
+sign: if Auto DJ rows come up greyed as played on the next run, the previous
+run did **not** exit cleanly — `TrackDAO::finish()` only runs on the clean path, so play
 state deliberately survives a crash.
