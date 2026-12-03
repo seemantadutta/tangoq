@@ -124,7 +124,9 @@ void BasePlaylistFeature::initActions() {
             this,
             &BasePlaylistFeature::slotAnalyzePlaylist);
 
-    m_pImportPlaylistAction = new QAction(tr("Import Playlist"), this);
+    // TangoQ: this adds the file's tracks to the playlist that was
+    // right-clicked, so it must not read like "Import Playlist", which creates one.
+    m_pImportPlaylistAction = new QAction(tr("Add Tracks from Playlist File..."), this);
     connect(m_pImportPlaylistAction,
             &QAction::triggered,
             this,

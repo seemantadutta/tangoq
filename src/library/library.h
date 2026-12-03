@@ -130,6 +130,7 @@ class Library: public QObject {
     void slotLoadLocationToPlayer(const QString& location, const QString& group, bool play);
     void slotRefreshLibraryModels();
     void slotCreatePlaylist();
+    void slotImportPlaylist();
     void slotCreateCrate();
     void onSkinLoadFinished();
     void slotSaveCurrentViewState() const;
