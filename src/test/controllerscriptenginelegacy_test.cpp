@@ -1,5 +1,6 @@
 #include "controllers/scripting/legacy/controllerscriptenginelegacy.h"
 
+#include <QElapsedTimer>
 #include <QScopedPointer>
 #include <QTemporaryFile>
 #include <QThread>
@@ -77,11 +78,28 @@ class ControllerScriptEngineLegacyTimerTest : public ControllerScriptEngineLegac
         ControllerScriptEngineLegacyTest::SetUp();
         co = std::make_unique<ControlPotmeter>(ConfigKey("[Test]", "co"), -10.0, 10.0);
         co->setParameter(0.0);
+        // Timer ids grow over a full test run, and the tests store id + 10
+        // here. A narrow range clamped it, so they failed only in full runs
+        // (#81).
         coTimerId = std::make_unique<ControlPotmeter>(
-                ConfigKey("[Test]", "coTimerId"), -10.0, 50.0);
+                ConfigKey("[Test]", "coTimerId"), -10.0, 1000000.0);
         coTimerId->setParameter(0.0);
         EXPECT_TRUE(evaluateAndAssert("engine.setValue('[Test]', 'co', 0.0);"));
         EXPECT_DOUBLE_EQ(0.0, co->get());
+    }
+
+    /// Delivers events until the condition holds, for at most two seconds.
+    /// A single-shot timer fires once, so waiting longer for it costs nothing
+    /// when it is on time and saves the test when the machine is busy.
+    template<typename Condition>
+    void waitUntil(Condition condition) {
+        QElapsedTimer elapsed;
+        elapsed.start();
+        processEvents();
+        while (!condition() && elapsed.elapsed() < 2000) {
+            cEngine->thread()->msleep(5);
+            processEvents();
+        }
     }
 };
 TEST_F(ControllerScriptEngineLegacyTest, commonScriptHasNoErrors) {
@@ -675,8 +693,7 @@ TEST_F(ControllerScriptEngineLegacyTimerTest, beginTimer_singleShotTimer) {
     processEvents();
     EXPECT_DOUBLE_EQ(0.0, co->get());
 
-    cEngine->thread()->msleep(35);
-    processEvents();
+    waitUntil([&] { return co->get() == 1.0; });
 
     EXPECT_DOUBLE_EQ(1.0, co->get());
 }
@@ -696,8 +713,9 @@ TEST_F(ControllerScriptEngineLegacyTimerTest, beginTimer_singleShotTimerBindFunc
     double timerId = coTimerId->get();
     EXPECT_TRUE(timerId > 0);
 
-    cEngine->thread()->msleep(35);
-    processEvents();
+    // Wait for the 20 ms timer instead of a fixed sleep: on a busy machine
+    // it can fire later than that (#81).
+    waitUntil([&] { return coTimerId->get() == timerId + 10; });
 
     EXPECT_DOUBLE_EQ(timerId + 10, coTimerId->get());
     EXPECT_DOUBLE_EQ(7.0, co->get());
@@ -722,8 +740,9 @@ TEST_F(ControllerScriptEngineLegacyTimerTest, beginTimer_singleShotTimerArrowFun
     double timerId = coTimerId->get();
     EXPECT_TRUE(timerId > 0);
 
-    cEngine->thread()->msleep(35);
-    processEvents();
+    // Wait for the 20 ms timer instead of a fixed sleep: on a busy machine
+    // it can fire later than that (#81).
+    waitUntil([&] { return coTimerId->get() == timerId + 10; });
 
     EXPECT_DOUBLE_EQ(timerId + 10, coTimerId->get());
     EXPECT_DOUBLE_EQ(7.0, co->get());
@@ -758,8 +777,9 @@ TEST_F(ControllerScriptEngineLegacyTimerTest, beginTimer_singleShotTimerBindFunc
     double timerId = coTimerId->get();
     EXPECT_TRUE(timerId > 0);
 
-    cEngine->thread()->msleep(35);
-    processEvents();
+    // Wait for the 20 ms timer instead of a fixed sleep: on a busy machine
+    // it can fire later than that (#81).
+    waitUntil([&] { return coTimerId->get() == timerId + 10; });
 
     EXPECT_DOUBLE_EQ(timerId + 10, coTimerId->get());
     EXPECT_DOUBLE_EQ(7.0, co->get());
@@ -796,8 +816,9 @@ TEST_F(ControllerScriptEngineLegacyTimerTest, beginTimer_singleShotTimerArrowFun
     double timerId = coTimerId->get();
     EXPECT_TRUE(timerId > 0);
 
-    cEngine->thread()->msleep(35);
-    processEvents();
+    // Wait for the 20 ms timer instead of a fixed sleep: on a busy machine
+    // it can fire later than that (#81).
+    waitUntil([&] { return coTimerId->get() == timerId + 10; });
 
     EXPECT_DOUBLE_EQ(timerId + 10, coTimerId->get());
     EXPECT_DOUBLE_EQ(7.0, co->get());

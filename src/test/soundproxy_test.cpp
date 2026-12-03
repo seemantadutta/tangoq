@@ -760,6 +760,8 @@ TEST_F(SoundSourceProxyTest, firstSoundTest) {
     struct RefFirstSound {
         QString path;
         SINT firstSoundSample;
+        // Another value some decoder versions give, or -1.
+        SINT otherFirstSoundSample = -1;
     };
 
     RefFirstSound refs[] = {{QStringLiteral("cover-test.aiff"), 1166},
@@ -806,7 +808,8 @@ TEST_F(SoundSourceProxyTest, firstSoundTest) {
 #if defined(__LINUX__) || defined(__WINDOWS__)
                     3376}, // MAD: MPEG Audio Decoder 0.15.1 (beta) NDEBUG FPM_64BIT
 #else
-                    2318}, // CoreAudio Version 11.7.8 (Build 20G1351)
+                    2318,  // CoreAudio Version 11.7.8 (Build 20G1351)
+                    2270}, // CoreAudio Version 26.5 (Build 25F71), macOS 26 (#82)
 #endif
             // 3326 MAD: MPEG Audio Decoder 0.15.1 (beta) NDEBUG FPM_DEFAULT
             // No offset compared to FPM_64BIT builds but rounding differences
@@ -865,6 +868,10 @@ TEST_F(SoundSourceProxyTest, firstSoundTest) {
 
                 const SINT firstSoundSample = AnalyzerSilence::findFirstSoundInChunk(samples);
                 if (firstSoundSample < static_cast<SINT>(samples.size())) {
+                    if (ref.otherFirstSoundSample >= 0 &&
+                            firstSoundSample == ref.otherFirstSoundSample) {
+                        break;
+                    }
                     EXPECT_EQ(firstSoundSample, ref.firstSoundSample)
                             << filePath.toStdString() << " "
                             << providerRegistration.getProvider()
