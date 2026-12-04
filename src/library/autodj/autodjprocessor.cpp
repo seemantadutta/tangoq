@@ -1239,6 +1239,16 @@ void AutoDJProcessor::crossfaderChanged(double value) {
         double crossfaderPosition = value * (m_coCrossfaderReverse.toBool() ? -1 : 1);
         if ((crossfaderPosition == 1.0 && pFromDeck->isLeft()) ||       // crossfader right
                 (crossfaderPosition == -1.0 && pFromDeck->isRight())) { // crossfader left
+            // TangoQ (#87): on a track with a pause after it, the drag is the
+            // pause arriving early. Stop the track, keep the next one cued
+            // without starting it, and wait for the DJ as at a normal pause.
+            // Claiming the pause uses it up, and makes this stop an automatic
+            // one, so the LIVE stop guard does not ask to confirm it.
+            if (!pToDeck->isPlaying() && maybeHoldForAnnouncement(pFromDeck)) {
+                pFromDeck->stop();
+                toggleAutoDJ(false);
+                return;
+            }
             if (!pToDeck->isPlaying()) {
                 if (getEndSecond(pToDeck) >= kMinimumTrackDurationSec) {
                     // Re-cue the track if the user has seeked it to the very end
