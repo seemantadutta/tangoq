@@ -88,34 +88,29 @@ def dialog_svg(dev):
 
 
 def banner_svg(dev):
-    """The banner: white, with the icon and the name on the right. Its left
-    side holds the page title."""
+    """The banner: white, with the name on the right, and the DEV sticker
+    below it for TangoQ Dev. The installer writes the page title and its
+    description over the left side; the description can run to about 406 of
+    the 493 pixels, so the logo keeps to the strip right of that."""
     width, height = BANNER
-    icon = 40
-    name_height = 28
-    pill = 50
-    gap = 8
+    right = width - 8
+    name_height = 18
     _, name_width = wordmark(0, 0, name_height)
-    right = width - 14
-    total = icon + gap + name_width + (gap + pill if dev else 0)
-    x = right - total
-    parts = [
-        f'<rect width="{width}" height="{height}" fill="#ffffff"/>',
-        placed(APP_ICON, x, (height - icon) / 2, icon, icon),
-    ]
-    x += icon + gap
+    x = right - name_width
     # The wordmark's light letters are for dark backgrounds.
-    parts.append(
-        wordmark(
-            x,
-            (height - name_height) / 2 + 1,
-            name_height,
-            {"#e8ecf6": "#0c1122"},
-        )[0]
-    )
-    x += name_width + gap
+    dark = {"#e8ecf6": "#0c1122"}
+    parts = [f'<rect width="{width}" height="{height}" fill="#ffffff"/>']
     if dev:
-        parts.append(sticker(x, (height - pill * 104 / 240) / 2, pill))
+        pill = 40
+        pill_height = pill * 104 / 240
+        gap = 4
+        top = (height - name_height - gap - pill_height) / 2
+        parts.append(wordmark(x, top, name_height, dark)[0])
+        parts.append(sticker(right - pill, top + name_height + gap, pill))
+    else:
+        parts.append(
+            wordmark(x, (height - name_height) / 2, name_height, dark)[0]
+        )
     return parts
 
 
