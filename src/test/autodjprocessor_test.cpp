@@ -1231,6 +1231,183 @@ TEST_F(AutoDJProcessorTest, FadePlayingCortinaNowDoesNotRequireAutomaticCortinaF
     ControlObject::set(ConfigKey("[AutoDJ]", "keep_queue"), 0.0);
 }
 
+// #87: dragging the crossfader across is a manual "go to the next track now".
+// On a track with a pause after it, the drag is the pause arriving early: the
+// track stops, the next one stays cued, and TangoQ waits for the DJ.
+class CrossfaderPauseTest : public AutoDJProcessorTest {
+  protected:
+    void startTwoTracks() {
+        ControlObject::set(ConfigKey("[AutoDJ]", "keep_queue"), 1.0);
+        pProcessor->setTransitionMode(AutoDJProcessor::TransitionMode::FullIntroOutro);
+        m_id = addTrackToCollection(kTrackLocationTest);
+        ASSERT_TRUE(m_id.isValid());
+
+        mixer.crossfader.set(-1.0);
+        m_pTrack = newTestTrack(m_id);
+        m_pTrack->setDuration(100);
+        deck1.slotLoadTrack(m_pTrack, true);
+        deck1.fakeTrackLoadedEvent(m_pTrack);
+
+        // Two different tracks, as in a real set: which deck plays on resume
+        // is decided by the track at the cursor.
+        m_nextId = addTrackToCollection(kTrackLocationTest2);
+        ASSERT_TRUE(m_nextId.isValid());
+        m_pNextTrack = newTestTrack(m_nextId);
+        m_pNextTrack->setDuration(100);
+
+        m_pModel = pProcessor->getTableModel();
+        m_pModel->appendTrack(m_id);
+        m_pModel->appendTrack(m_nextId);
+
+        EXPECT_CALL(*pProcessor, emitLoadTrackToPlayer(_, QString("[Channel2]"), false));
+        EXPECT_CALL(*pProcessor, emitAutoDJStateChanged(AutoDJProcessor::ADJ_IDLE));
+        ASSERT_EQ(AutoDJProcessor::ADJ_OK, pProcessor->toggleAutoDJ(true));
+
+        deck2.slotLoadTrack(m_pNextTrack, false);
+        const double kSamplesPerSecond = kChannelCount * m_pTrack->getSampleRate();
+        deck1.outroStartPos.set(60 * kSamplesPerSecond);
+        deck1.outroEndPos.set(70 * kSamplesPerSecond);
+        deck2.introStartPos.set(10 * kSamplesPerSecond);
+        deck2.introEndPos.set(40 * kSamplesPerSecond);
+        deck2.fakeTrackLoadedEvent(m_pNextTrack);
+        deck1.playposition.set(0.2);
+        ASSERT_TRUE(deck1.play.toBool());
+        ASSERT_FALSE(deck2.play.toBool());
+    }
+    void TearDown() override {
+        ControlObject::set(ConfigKey("[AutoDJ]", "keep_queue"), 0.0);
+        AutoDJProcessorTest::TearDown();
+    }
+    TrackId m_id;
+    TrackId m_nextId;
+    TrackPointer m_pTrack;
+    TrackPointer m_pNextTrack;
+    PlaylistTableModel* m_pModel{};
+};
+
+TEST_F(CrossfaderPauseTest, DraggingAcrossAMarkedTrackHolds) {
+    startTwoTracks();
+    // The playing track sits on row 0; the cursor points at row 1.
+    m_pModel->togglePauseAfterRow(0);
+
+    EXPECT_CALL(*pProcessor, emitAutoDJStateChanged(AutoDJProcessor::ADJ_DISABLED));
+    mixer.crossfader.set(1.0);
+
+    // The playing track stops and the next one stays cued without starting.
+    EXPECT_FALSE(deck1.play.toBool());
+    EXPECT_FALSE(deck2.play.toBool());
+    EXPECT_TRUE(deck2.getLoadedTrack() != nullptr);
+    // TangoQ waits for the DJ, as at a normal pause, and the pause is used up.
+    EXPECT_EQ(AutoDJProcessor::ADJ_DISABLED, pProcessor->getState());
+    EXPECT_FALSE(m_pModel->isPauseAfterRow(0));
+    EXPECT_TRUE(m_pModel->isActivePauseAfterRow(0));
+}
+
+TEST_F(CrossfaderPauseTest, DraggingAcrossAfterThePauseWasClaimedHolds) {
+    startTwoTracks();
+    m_pModel->togglePauseAfterRow(0);
+    // Past the transition point the pause is already claimed.
+    deck1.playposition.set(0.6);
+    ASSERT_TRUE(m_pModel->isActivePauseAfterRow(0));
+
+    EXPECT_CALL(*pProcessor, emitAutoDJStateChanged(AutoDJProcessor::ADJ_DISABLED));
+    mixer.crossfader.set(1.0);
+
+    EXPECT_FALSE(deck1.play.toBool());
+    EXPECT_FALSE(deck2.play.toBool());
+    EXPECT_EQ(AutoDJProcessor::ADJ_DISABLED, pProcessor->getState());
+}
+
+TEST_F(CrossfaderPauseTest, InLiveTheHoldNeedsNoConfirmation) {
+    startTwoTracks();
+    ControlObject::set(ConfigKey("[AutoDJ]", "live_mode"), 1.0);
+    m_pModel->togglePauseAfterRow(0);
+
+    EXPECT_CALL(*pProcessor, emitAutoDJStateChanged(AutoDJProcessor::ADJ_DISABLED));
+    mixer.crossfader.set(1.0);
+
+    // Not held back by "Confirm Stop?": the DJ asked for this pause.
+    EXPECT_EQ(AutoDJProcessor::ADJ_DISABLED, pProcessor->getState());
+    EXPECT_FALSE(deck2.play.toBool());
+    ControlObject::set(ConfigKey("[AutoDJ]", "live_mode"), 0.0);
+}
+
+TEST_F(CrossfaderPauseTest, AfterTheHoldTheNextTrackPlays) {
+    startTwoTracks();
+    m_pModel->togglePauseAfterRow(0);
+    EXPECT_CALL(*pProcessor, emitAutoDJStateChanged(AutoDJProcessor::ADJ_DISABLED));
+    mixer.crossfader.set(1.0);
+    ASSERT_EQ(AutoDJProcessor::ADJ_DISABLED, pProcessor->getState());
+
+    // Turning TangoQ back on starts the cued next track, not the one the drag
+    // cut off.
+    EXPECT_CALL(*pProcessor, emitAutoDJStateChanged(AutoDJProcessor::ADJ_IDLE));
+    EXPECT_CALL(*pProcessor, emitLoadTrackToPlayer(_, _, _)).Times(testing::AnyNumber());
+    EXPECT_EQ(AutoDJProcessor::ADJ_OK, pProcessor->toggleAutoDJ(true));
+    EXPECT_TRUE(deck2.play.toBool());
+    EXPECT_FALSE(deck1.play.toBool());
+    EXPECT_FALSE(m_pModel->isActivePauseAfterRow(0));
+}
+
+TEST_F(CrossfaderPauseTest, AfterTheHoldDraggingBackDoesNotChangeWhatPlaysNext) {
+    startTwoTracks();
+    const TrackId thirdId = addTrackToCollection(
+            QStringLiteral("id3-test-data/cover-test-vbr.mp3"));
+    ASSERT_TRUE(thirdId.isValid());
+    // Adding a track rebuilds the queue, which re-cues the idle deck. It must
+    // stay on the next track.
+    EXPECT_CALL(*pProcessor,
+            emitLoadTrackToPlayer(
+                    testing::Property(&TrackPointer::get,
+                            testing::Property(&Track::getId, m_nextId)),
+                    QString("[Channel2]"),
+                    false))
+            .Times(testing::AnyNumber());
+    m_pModel->appendTrack(thirdId);
+    m_pModel->togglePauseAfterRow(0);
+    EXPECT_CALL(*pProcessor, emitAutoDJStateChanged(AutoDJProcessor::ADJ_DISABLED));
+    mixer.crossfader.set(1.0);
+    ASSERT_EQ(AutoDJProcessor::ADJ_DISABLED, pProcessor->getState());
+
+    // While TangoQ is off the crossfader is the DJ's: dragging it back to the
+    // deck that holds the cut-off track starts nothing and loads nothing.
+    EXPECT_CALL(*pProcessor, emitLoadTrackToPlayer(_, _, _)).Times(0);
+    mixer.crossfader.set(-1.0);
+    EXPECT_EQ(AutoDJProcessor::ADJ_DISABLED, pProcessor->getState());
+    EXPECT_FALSE(deck1.play.toBool());
+    EXPECT_FALSE(deck2.play.toBool());
+    testing::Mock::VerifyAndClearExpectations(pProcessor.data());
+
+    // Turning TangoQ on still starts the cued next track, brings the
+    // crossfader over to it so it is heard, and cues the third track into the
+    // deck that held the cut-off one.
+    EXPECT_CALL(*pProcessor, emitAutoDJStateChanged(AutoDJProcessor::ADJ_IDLE));
+    EXPECT_CALL(*pProcessor,
+            emitLoadTrackToPlayer(
+                    testing::Property(&TrackPointer::get,
+                            testing::Property(&Track::getId, thirdId)),
+                    QString("[Channel1]"),
+                    false));
+    EXPECT_EQ(AutoDJProcessor::ADJ_OK, pProcessor->toggleAutoDJ(true));
+    EXPECT_TRUE(deck2.play.toBool());
+    EXPECT_FALSE(deck1.play.toBool());
+    EXPECT_DOUBLE_EQ(1.0, mixer.crossfader.get());
+}
+
+TEST_F(CrossfaderPauseTest, DraggingAcrossAnUnmarkedTrackStartsTheNextOne) {
+    startTwoTracks();
+
+    // The drag also cues what follows into the deck it left. The queue ends
+    // here, so that deck is cleared.
+    EXPECT_CALL(*pProcessor, emitLoadTrackToPlayer(_, QString("[Channel1]"), false));
+    mixer.crossfader.set(1.0);
+
+    // Unchanged: the drag is "go to the next track now".
+    EXPECT_FALSE(deck1.play.toBool());
+    EXPECT_TRUE(deck2.play.toBool());
+    EXPECT_EQ(AutoDJProcessor::ADJ_IDLE, pProcessor->getState());
+}
+
 TEST_F(AutoDJProcessorTest, PauseAfter_StopsInsteadOfStartingNextTanda) {
     // A row marked "pause after" hands the floor over for an announcement. The
     // stop has to preempt the transition: waiting for the track to end would be
