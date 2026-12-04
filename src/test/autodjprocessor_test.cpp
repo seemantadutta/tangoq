@@ -491,6 +491,32 @@ TEST_F(PerformanceRowsTest, UnmarkingOneKeepsTheNeighboursPauses) {
     EXPECT_EQ(QList<int>({0, 1}), pauses());
 }
 
+TEST_F(PerformanceRowsTest, SettingAPerformanceAsCortinaDropsItsPauses) {
+    // A performance has a pause before and after it. Set as a cortina, it is
+    // no longer a performance, so those pauses go too.
+    m_pModel->togglePerformanceRows({2});
+    ASSERT_EQ(QList<int>({1, 2}), pauses());
+    m_pModel->toggleCortinaRows({2});
+    EXPECT_TRUE(CortinaRegistry::instance().contains(m_ids[2]));
+    EXPECT_FALSE(isPerformance(2));
+    EXPECT_EQ(QList<int>(), pauses());
+
+    // And back: a cortina set as a performance gets its pauses again.
+    m_pModel->togglePerformanceRows({2});
+    EXPECT_FALSE(CortinaRegistry::instance().contains(m_ids[2]));
+    EXPECT_EQ(QList<int>({1, 2}), pauses());
+}
+
+TEST_F(PerformanceRowsTest, CortinaTogglesASelectionLikePerformances) {
+    m_pModel->toggleCortinaRows({1, 3});
+    EXPECT_TRUE(CortinaRegistry::instance().contains(m_ids[1]));
+    EXPECT_TRUE(CortinaRegistry::instance().contains(m_ids[3]));
+    // All are cortinas: set them all back.
+    m_pModel->toggleCortinaRows({1, 3});
+    EXPECT_FALSE(CortinaRegistry::instance().contains(m_ids[1]));
+    EXPECT_FALSE(CortinaRegistry::instance().contains(m_ids[3]));
+}
+
 TEST_F(AutoDJProcessorTest, PauseAfter_EveryDeckHoldingAMarkedRowIsNamed) {
     // A performance track is marked with a pause before it (on the row before)
     // and after it. Both tracks can be on the decks at once, and each deck's
