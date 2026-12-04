@@ -119,8 +119,10 @@ void BrowseThread::populateModel() {
     m_path_mutex.unlock();
 
     if (!thisPath.info().hasLocation()) {
-        // Abort if the location is inaccessible or does not exist
-        qWarning() << "Skipping" << thisPath.info();
+        // Nothing to show: a playlist file, Quick Links or Devices, or a
+        // location that is inaccessible. Clear the list, or it keeps showing
+        // the folder that was shown before (TangoQ).
+        emit clearModel(thisModelObserver);
         return;
     }
 
