@@ -87,6 +87,9 @@ class TandaQueueModel final : public QAbstractProxyModel, public TrackModel {
     // hidden (-Woverloaded-virtual).
     using QAbstractProxyModel::mapSelectionToSource;
     QModelIndexList mapSelectionToSource(const QModelIndexList& indices) const;
+    /// The tracks of these rows in queue order, each once. A tanda header
+    /// stands for all its tracks, also when it is collapsed.
+    TrackIdList trackIdsForSelection(const QModelIndexList& indices) const;
     PlaylistTableModel* playlistModel() const {
         return m_pPlaylistModel;
     }

@@ -1586,6 +1586,11 @@ void WTrackMenu::setCortinaToggleAllowed(bool allowed) {
 
 TrackIdList WTrackMenu::getTrackIds() const {
     TrackIdList trackIds;
+    // TangoQ: in the tanda view a header stands for all its tracks, also when
+    // it is collapsed, so adding a tanda to a playlist or crate adds them all.
+    if (const auto* pTandaModel = dynamic_cast<const TandaQueueModel*>(m_pTrackModel)) {
+        return pTandaModel->trackIdsForSelection(m_trackIndexList);
+    }
     if (m_pTrackModel) {
         trackIds.reserve(m_trackIndexList.size());
         for (const auto& index : m_trackIndexList) {

@@ -473,6 +473,39 @@ TEST_F(TangoPlayTest, APauseAfterATandaShowsOnItsHeaderWhenCollapsed) {
     EXPECT_EQ(tandaLastRow, model.pauseSourceRowForVisibleRow(0));
 }
 
+TEST_F(TangoPlayTest, ACollapsedTandaHeaderStandsForItsTracks) {
+    // Adding a selection to a playlist adds a collapsed tanda's tracks too,
+    // in their order, and a track selected along with its header once.
+    const int session = newSession(QDateTime(QDate(2026, 12, 3), QTime(22, 0)));
+    TangoPlay first;
+    first.track = m_pFirst;
+    first.tandaId = QUuid::createUuid();
+    first.tandaType = static_cast<int>(TandaType::Tango);
+    logPlay(session, first);
+    TangoPlay second = first;
+    second.track = m_pSecond;
+    logPlay(session, second);
+
+    PlaylistTableModel history(nullptr, trackCollectionManager(), "mixxx.db.model.setlog", true);
+    history.selectPlaylist(session);
+    history.select();
+    TandaQueueState state{UserSettingsPointer()};
+    TandaQueueModel model(&history, &state);
+    model.setReadOnly(true);
+    state.showSpans(playlistDao().getTrackIdsInPlaylistOrder(session),
+            playedtandas::historySpans(database(), session));
+    ASSERT_EQ(3, model.rowCount());
+    ASSERT_TRUE(model.isHeaderRow(0));
+    const TrackIdList both = {m_pFirst->getId(), m_pSecond->getId()};
+
+    // Expanded: the header and one of its tracks.
+    EXPECT_EQ(both, model.trackIdsForSelection({model.index(0, 0), model.index(1, 0)}));
+
+    model.toggleTanda(model.tandaIdForRow(0));
+    ASSERT_EQ(1, model.rowCount());
+    EXPECT_EQ(both, model.trackIdsForSelection({model.index(0, 0)}));
+}
+
 TEST_F(TangoPlayTest, TheHistoryViewShowsHowEachRowWasPlayed) {
     const int session = newSession(QDateTime(QDate(2026, 9, 27), QTime(21, 0)));
     TangoPlay regular;

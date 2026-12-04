@@ -576,6 +576,18 @@ QModelIndexList TandaQueueModel::mapSelectionToSource(
     return sourceIndices;
 }
 
+TrackIdList TandaQueueModel::trackIdsForSelection(const QModelIndexList& indices) const {
+    TrackIdList trackIds;
+    const QModelIndexList sourceIndices = mapSelectionToSource(indices);
+    for (const QModelIndex& sourceIndex : sourceIndices) {
+        const TrackId trackId = m_pPlaylistModel->getTrackId(sourceIndex);
+        if (trackId.isValid()) {
+            trackIds.push_back(trackId);
+        }
+    }
+    return trackIds;
+}
+
 TrackPointer TandaQueueModel::getTrack(const QModelIndex& index) const {
     return m_pPlaylistModel->getTrack(mapToSource(index));
 }
