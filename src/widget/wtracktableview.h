@@ -166,6 +166,11 @@ class WTrackTableView : public WLibraryTableView {
     virtual bool overrideHideRemoveConfirmationText(
             QString* pTitle, QString* pMessage) const;
 
+  protected:
+    WTrackMenu* trackMenu() const {
+        return m_pTrackMenu.get();
+    }
+
   private:
     void addToAutoDJ(PlaylistDAO::AutoDJSendLoc loc);
 
