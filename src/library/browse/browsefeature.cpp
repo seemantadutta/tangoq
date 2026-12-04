@@ -304,12 +304,12 @@ void BrowseFeature::activateChild(const QModelIndex& index) {
     if (path.isEmpty()) {
         return;
     }
-    if (isPlaylistFileNode(path)) {
-        // A playlist file is imported from its right-click menu. The track
-        // list keeps showing its folder.
-        return;
-    }
-    if (path == QUICK_LINK_NODE || path == DEVICE_NODE) {
+    // A playlist file is imported from its right-click menu. Until the track
+    // list can show what it lists, it shows nothing, rather than the tracks of
+    // whatever was selected before.
+    const bool showNothing = path == QUICK_LINK_NODE || path == DEVICE_NODE ||
+            isPlaylistFileNode(path);
+    if (showNothing) {
         emit saveModelState();
         // Clear the tracks view
         m_browseModel.setPath({});
@@ -332,7 +332,7 @@ void BrowseFeature::activateChild(const QModelIndex& index) {
     }
     emit showTrackModel(&m_proxyModel);
     // Search is restored in Library::slotShowTrackModel, disable it where it's useless
-    if (path == QUICK_LINK_NODE || path == DEVICE_NODE) {
+    if (showNothing) {
         emit disableSearch();
     }
     emit enableCoverArtDisplay(false);
