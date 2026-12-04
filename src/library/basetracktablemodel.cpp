@@ -471,24 +471,11 @@ void BaseTrackTableModel::togglePerformanceRows(const QList<int>& rows) {
             break;
         }
     }
-    const auto isPerformanceRow = [this, &performances](int row) {
-        return row >= 0 && row < rowCount() &&
-                performances.contains(getTrackId(index(row, 0)));
-    };
     if (allPerformances) {
         for (const TrackId& trackId : std::as_const(trackIds)) {
             performances.unmark(trackId);
         }
-        for (int row : rows) {
-            // The pause after this row is also the pause before the next one.
-            if (!isPerformanceRow(row + 1)) {
-                clearPauseAfterRow(row);
-            }
-            // The pause before it is also the pause after the row above.
-            if (row > 0 && !isPerformanceRow(row - 1)) {
-                clearPauseAfterRow(row - 1);
-            }
-        }
+        dropPerformancePauses(rows);
         return;
     }
     for (const TrackId& trackId : std::as_const(trackIds)) {
@@ -504,6 +491,63 @@ void BaseTrackTableModel::togglePerformanceRows(const QList<int>& rows) {
             togglePauseAfterRow(row - 1);
         }
     }
+}
+
+void BaseTrackTableModel::dropPerformancePauses(const QList<int>& rows) {
+    const auto isPerformanceRow = [this](int row) {
+        return row >= 0 && row < rowCount() &&
+                PerformanceRegistry::instance().contains(getTrackId(index(row, 0)));
+    };
+    for (int row : rows) {
+        // The pause after this row is also the pause before the next one.
+        if (!isPerformanceRow(row + 1)) {
+            clearPauseAfterRow(row);
+        }
+        // The pause before it is also the pause after the row above.
+        if (row > 0 && !isPerformanceRow(row - 1)) {
+            clearPauseAfterRow(row - 1);
+        }
+    }
+}
+
+void BaseTrackTableModel::toggleCortinaRows(const QList<int>& rows) {
+    QList<TrackId> trackIds;
+    for (int row : rows) {
+        const TrackId trackId = getTrackId(index(row, 0));
+        if (trackId.isValid()) {
+            trackIds.append(trackId);
+        }
+    }
+    if (trackIds.isEmpty()) {
+        return;
+    }
+    CortinaRegistry& cortinas = CortinaRegistry::instance();
+    bool allCortinas = true;
+    for (const TrackId& trackId : std::as_const(trackIds)) {
+        if (!cortinas.contains(trackId)) {
+            allCortinas = false;
+            break;
+        }
+    }
+    if (allCortinas) {
+        for (const TrackId& trackId : std::as_const(trackIds)) {
+            cortinas.unmark(trackId);
+        }
+        return;
+    }
+    // A track is a cortina or a performance, never both. A performance set
+    // as a cortina loses the pauses it brought.
+    QList<int> performanceRows;
+    for (int row : rows) {
+        if (PerformanceRegistry::instance().contains(getTrackId(index(row, 0)))) {
+            performanceRows.append(row);
+        }
+    }
+    for (const TrackId& trackId : std::as_const(trackIds)) {
+        PerformanceRegistry::instance().unmark(trackId);
+        cortinas.mark(trackId);
+    }
+    dropPerformancePauses(performanceRows);
 }
 
 void BaseTrackTableModel::clearPauseAfterRow(int row) {

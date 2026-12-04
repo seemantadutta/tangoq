@@ -102,6 +102,13 @@ class BaseTrackTableModel : public QAbstractTableModel, public TrackModel {
     /// Setting it back drops those pauses, except one that a neighbouring
     /// performance still needs.
     void togglePerformanceRows(const QList<int>& rows);
+    /// Marks the tracks on these rows as cortinas, or, when every one of them
+    /// already is, sets them back to ordinary tracks. A performance set as a
+    /// cortina loses its pauses, as when it is set back to a track.
+    void toggleCortinaRows(const QList<int>& rows);
+    /// Drops the pauses of rows that are no longer performances, except a
+    /// pause that a neighbouring performance still needs.
+    void dropPerformancePauses(const QList<int>& rows);
     /// Transient UI marker for a pause-after rule that has fired. The original
     /// rule is consumed so resume does not stop again; this keeps the paused row
     /// visible while Auto DJ is waiting for the DJ to continue.

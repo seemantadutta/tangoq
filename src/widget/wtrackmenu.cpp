@@ -1125,6 +1125,9 @@ void WTrackMenu::updateMenus() {
         m_pAutoDJTopAct->setVisible(!tangoMode);
         m_pAutoDJReplaceAct->setVisible(!tangoMode);
         m_pAutoDJCortinaAct->setEnabled(!containsPlayingTrack);
+        m_pAutoDJCortinaAct->setText(m_trackIndexList.size() > 1
+                        ? tr("Add to TangoQ as Cortinas")
+                        : tr("Add to TangoQ as Cortina"));
     }
 
     // The in-place cortina toggle is independent of Feature::AutoDJ so it can
@@ -1149,8 +1152,14 @@ void WTrackMenu::updateMenus() {
                     break;
                 }
             }
-            m_pCortinaToggleAct->setText(
-                    allCortina ? tr("Set as Track") : tr("Set as Cortina"));
+            // Plural for a selection of several tracks.
+            const bool several = trackIds.size() > 1;
+            if (allCortina) {
+                m_pCortinaToggleAct->setText(several ? tr("Set as Tracks") : tr("Set as Track"));
+            } else {
+                m_pCortinaToggleAct->setText(
+                        several ? tr("Set as Cortinas") : tr("Set as Cortina"));
+            }
         }
     }
 
@@ -1183,9 +1192,15 @@ void WTrackMenu::updateMenus() {
                 !selectionContainsPlayingTrack();
         m_pPerformanceToggleAct->setVisible(show);
         if (show) {
-            m_pPerformanceToggleAct->setText(allPerformances
-                            ? tr("Set as Track")
-                            : tr("Set as Performance Track"));
+            const bool several = m_trackIndexList.size() > 1;
+            if (allPerformances) {
+                m_pPerformanceToggleAct->setText(
+                        several ? tr("Set as Tracks") : tr("Set as Track"));
+            } else {
+                m_pPerformanceToggleAct->setText(several
+                                ? tr("Set as Performance Tracks")
+                                : tr("Set as Performance Track"));
+            }
         }
     }
 
@@ -3286,25 +3301,20 @@ void WTrackMenu::slotToggleCortina() {
     // Flip the selected track(s) between cortina and normal track in place. Lets
     // the DJ fix a mistakenly-tagged track (the registry is keyed by track id, so
     // a re-added track keeps its old mark) or promote/demote without re-adding.
-    // Mirror the label logic: if every selection is already a cortina, clear them
-    // all; otherwise mark them all.
-    const TrackIdList trackIds = getTrackIds();
-    bool allCortina = !trackIds.isEmpty();
-    for (const auto& trackId : trackIds) {
-        if (!CortinaRegistry::instance().contains(trackId)) {
-            allCortina = false;
-            break;
+    // If every selection is already a cortina, clear them all; otherwise mark
+    // them all. A performance set as a cortina loses its pauses.
+    auto* pTableModel = baseTableModel(m_pTrackModel);
+    if (!pTableModel) {
+        return;
+    }
+    QList<int> rows;
+    for (const QModelIndex& index : std::as_const(m_trackIndexList)) {
+        const QModelIndex baseIndex = baseTableIndex(m_pTrackModel, index);
+        if (baseIndex.isValid() && !rows.contains(baseIndex.row())) {
+            rows.append(baseIndex.row());
         }
     }
-    for (const auto& trackId : trackIds) {
-        if (allCortina) {
-            CortinaRegistry::instance().unmark(trackId);
-        } else {
-            // A track is a cortina or a performance track, never both.
-            PerformanceRegistry::instance().unmark(trackId);
-            CortinaRegistry::instance().mark(trackId);
-        }
-    }
+    pTableModel->toggleCortinaRows(rows);
 }
 
 void WTrackMenu::slotTogglePerformance() {
