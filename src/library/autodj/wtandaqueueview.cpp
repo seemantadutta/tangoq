@@ -649,6 +649,17 @@ void WTandaQueueView::showTandaHeaderMenu(
     menu.addAction(m_pRenameAction);
     menu.addAction(m_pUngroupAction);
     menu.addAction(m_pRemoveAction);
+    // Add the selected tandas to a playlist: the track menu's own submenu,
+    // where a header stands for all its tracks, also when it is collapsed.
+    if (WTrackMenu* pTrackMenu = trackMenu()) {
+        const QModelIndexList indices =
+                selectionModel() ? selectionModel()->selectedRows() : QModelIndexList();
+        if (!indices.isEmpty() && pTrackMenu->playlistMenu()) {
+            pTrackMenu->loadTrackModelIndices(indices);
+            menu.addSeparator();
+            menu.addMenu(pTrackMenu->playlistMenu());
+        }
+    }
     menu.addSeparator();
     menu.addAction(m_pMoveUpAction);
     menu.addAction(m_pMoveDownAction);

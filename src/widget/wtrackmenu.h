@@ -96,6 +96,11 @@ class WTrackMenu : public QMenu {
     }
     void loadTrackModelIndices(
             const QModelIndexList& trackIndexList);
+    /// The "Add to Playlist" submenu for the loaded tracks, or null when this
+    /// menu has none. The tanda header's own menu shows it too.
+    QMenu* playlistMenu() const {
+        return m_pPlaylistMenu.get();
+    }
 
     void loadTrack(
             const TrackPointer& pTrack, const QString& deckGroup);
