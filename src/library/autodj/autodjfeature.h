@@ -48,6 +48,8 @@ class AutoDJFeature : public LibraryFeature, public TandaEditor {
     void deleteItem(const QModelIndex& index) override;
 
     bool dropAccept(const QList<QUrl>& urls, QObject* pSource) override;
+    /// Tandas dropped on the Auto DJ item go to the bottom of the queue.
+    bool dropTandas(const QByteArray& encodedTandas) override;
     bool dragMoveAccept(const QUrl& url) override;
 
     void bindLibraryWidget(WLibrary* libraryWidget,
@@ -85,6 +87,13 @@ class AutoDJFeature : public LibraryFeature, public TandaEditor {
     bool moveTanda(const QUuid& id,
             int newAnchorPosition,
             QString* pError = nullptr) override;
+
+  protected:
+    bool insertTracks(const QVector<TrackId>& tracks,
+            int oneBasedPosition,
+            QString* pError) override;
+
+  public:
     /// Why a move was refused: the one thing that cannot move while a set
     /// runs is the playing track, and with it its tanda as a whole.
     static QString playingTrackIsFixedMessage();

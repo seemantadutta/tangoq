@@ -292,6 +292,10 @@ Library::~Library() {
     CortinaRegistry::instance().detachDatabase();
 }
 
+TandaEditor* Library::autoDJTandaEditor() const {
+    return m_pAutoDJFeature;
+}
+
 TrackCollectionManager* Library::trackCollectionManager() const {
     // Cannot be implemented inline due to forward declarations
     return m_pTrackCollectionManager;

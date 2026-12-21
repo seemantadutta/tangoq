@@ -511,6 +511,7 @@ TEST_F(PlaylistTandaEditorTest, SearchAllowsCopiesAndIncomingAppendsButNoEdits) 
     EXPECT_TRUE(model.isLocked());
     EXPECT_TRUE(model.hasCapabilities(TrackModel::Capability::Locked));
     EXPECT_EQ(nullptr, model.editor());
+    EXPECT_TRUE(model.canAddTandaToQueue());
     EXPECT_TRUE(model.hasCapabilities(TrackModel::Capability::AddToTrackSet |
             TrackModel::Capability::AddToAutoDJ | TrackModel::Capability::LoadToDeck |
             TrackModel::Capability::LoadToPreviewDeck));
@@ -567,6 +568,164 @@ TEST_F(PlaylistTandaEditorTest, HistoryStaysReadOnly) {
     model.setReadOnly(true);
     EXPECT_EQ(nullptr, model.editor());
     EXPECT_FALSE(model.canEditTandaPositions());
+}
+
+// Stage 2: a tanda goes from one list to another as a whole. The queue is a
+// playlist too, so two playlist editors stand in for a playlist and the queue.
+
+TEST_F(PlaylistTandaEditorTest, ATandaArrivesGroupedWithItsNameAndType) {
+    const int source = newPlaylist(QStringLiteral("Valses"), {m_a, m_b, m_c, m_d});
+    const int target = newPlaylist(QStringLiteral("Queue"), {m_a});
+    PlaylistTandaEditor from(dao(), db());
+    from.showPlaylist(source);
+    const QUuid id = from.makeTanda({2, 3, 4}, TandaType::Vals);
+    ASSERT_FALSE(id.isNull());
+    ASSERT_TRUE(from.tandaState()->setName(id, QStringLiteral("Valses 1")));
+
+    PlaylistTandaEditor to(dao(), db());
+    to.showPlaylist(target);
+    QString error;
+    const QVector<QUuid> added = to.addTandas(
+            {TandaEditor::copyOf(*from.tandaState()->spanById(id))}, 0, &error);
+    ASSERT_EQ(1, added.size()) << error.toStdString();
+
+    // At the bottom, grouped, with the same name and type.
+    EXPECT_EQ(QVector<TrackId>({m_a, m_b, m_c, m_d}),
+            dao().getTrackIdsInPlaylistOrder(target));
+    const TandaSpan* pSpan = to.tandaState()->spanById(added.first());
+    ASSERT_NE(nullptr, pSpan);
+    EXPECT_NE(id, pSpan->id);
+    EXPECT_EQ(2, pSpan->anchorPosition);
+    EXPECT_EQ(TandaType::Vals, pSpan->type);
+    EXPECT_EQ(QStringLiteral("Valses 1"), pSpan->name);
+    EXPECT_EQ(QVector<TrackId>({m_b, m_c, m_d}), pSpan->members);
+    EXPECT_EQ(1, tandaRowsOf(target));
+
+    // The playlist keeps its own tanda.
+    EXPECT_EQ(QVector<TrackId>({m_a, m_b, m_c, m_d}),
+            dao().getTrackIdsInPlaylistOrder(source));
+    from.showPlaylist(source);
+    ASSERT_NE(nullptr, from.tandaState()->spanById(id));
+    EXPECT_EQ(1, tandaRowsOf(source));
+}
+
+TEST_F(PlaylistTandaEditorTest, ATandaDropsWhereItIsPut) {
+    const int target = newPlaylist(QStringLiteral("Queue"), {m_a, m_d});
+    PlaylistTandaEditor to(dao(), db());
+    to.showPlaylist(target);
+    TandaEditor::TandaCopy copy;
+    copy.type = TandaType::Milonga;
+    copy.tracks = {m_b, m_c};
+    QString error;
+    const QVector<QUuid> added = to.addTandas({copy}, 2, &error);
+    ASSERT_EQ(1, added.size()) << error.toStdString();
+    EXPECT_EQ(QVector<TrackId>({m_a, m_b, m_c, m_d}),
+            dao().getTrackIdsInPlaylistOrder(target));
+    const TandaSpan* pSpan = to.tandaState()->spanById(added.first());
+    ASSERT_NE(nullptr, pSpan);
+    EXPECT_EQ(2, pSpan->anchorPosition);
+    EXPECT_EQ(TandaType::Milonga, pSpan->type);
+    EXPECT_TRUE(pSpan->name.isEmpty());
+}
+
+TEST_F(PlaylistTandaEditorTest, ATandaDroppedInsideAnotherLandsAfterIt) {
+    const int target = newPlaylist(QStringLiteral("Queue"), {m_a, m_b, m_c});
+    PlaylistTandaEditor to(dao(), db());
+    to.showPlaylist(target);
+    const QUuid existing = to.makeTanda({1, 2}, TandaType::Tango);
+    ASSERT_FALSE(existing.isNull());
+    TandaEditor::TandaCopy copy;
+    copy.tracks = {m_d};
+    QString error;
+    const QVector<QUuid> added = to.addTandas({copy}, 2, &error);
+    ASSERT_EQ(1, added.size()) << error.toStdString();
+    EXPECT_EQ(QVector<TrackId>({m_a, m_b, m_d, m_c}),
+            dao().getTrackIdsInPlaylistOrder(target));
+    const TandaSpan* pExisting = to.tandaState()->spanById(existing);
+    ASSERT_NE(nullptr, pExisting);
+    EXPECT_EQ(QVector<TrackId>({m_a, m_b}), pExisting->members);
+    EXPECT_EQ(3, to.tandaState()->spanById(added.first())->anchorPosition);
+}
+
+TEST_F(PlaylistTandaEditorTest, ASevenTrackTandaArrivesWhole) {
+    const int target = newPlaylist(QStringLiteral("Queue"), {m_a});
+    PlaylistTandaEditor to(dao(), db());
+    to.showPlaylist(target);
+    TandaEditor::TandaCopy copy;
+    copy.tracks = {m_b, m_c, m_d, m_a, m_b, m_c, m_d};
+    QString error;
+    const QVector<QUuid> added = to.addTandas({copy}, 0, &error);
+    ASSERT_EQ(1, added.size()) << error.toStdString();
+    EXPECT_EQ(7, to.tandaState()->spanById(added.first())->members.size());
+}
+
+TEST_F(PlaylistTandaEditorTest, SeveralTandasArriveInOrder) {
+    const int target = newPlaylist(QStringLiteral("Queue"), {m_a});
+    PlaylistTandaEditor to(dao(), db());
+    to.showPlaylist(target);
+    TandaEditor::TandaCopy first;
+    first.tracks = {m_b, m_c};
+    first.name = QStringLiteral("First");
+    TandaEditor::TandaCopy second;
+    second.tracks = {m_d};
+    second.type = TandaType::Vals;
+    second.name = QStringLiteral("Second");
+    QString error;
+    const QVector<QUuid> added = to.addTandas({first, second}, 1, &error);
+    ASSERT_EQ(2, added.size()) << error.toStdString();
+    EXPECT_EQ(QVector<TrackId>({m_b, m_c, m_d, m_a}),
+            dao().getTrackIdsInPlaylistOrder(target));
+    EXPECT_EQ(QStringLiteral("First"), to.tandaState()->spanById(added.at(0))->name);
+    EXPECT_EQ(1, to.tandaState()->spanById(added.at(0))->anchorPosition);
+    EXPECT_EQ(QStringLiteral("Second"), to.tandaState()->spanById(added.at(1))->name);
+    EXPECT_EQ(3, to.tandaState()->spanById(added.at(1))->anchorPosition);
+}
+
+TEST_F(PlaylistTandaEditorTest, ALockedPlaylistTakesNoTanda) {
+    const int target = newPlaylist(QStringLiteral("Locked"), {m_a});
+    ASSERT_TRUE(dao().setPlaylistLocked(target, true));
+    PlaylistTandaEditor to(dao(), db());
+    to.showPlaylist(target);
+    TandaEditor::TandaCopy copy;
+    copy.tracks = {m_b, m_c};
+    QString error;
+    EXPECT_TRUE(to.addTandas({copy}, 0, &error).isEmpty());
+    EXPECT_FALSE(error.isEmpty());
+    EXPECT_EQ(QVector<TrackId>({m_a}), dao().getTrackIdsInPlaylistOrder(target));
+}
+
+TEST_F(PlaylistTandaEditorTest, TheDragCarriesTheTandas) {
+    TandaEditor::TandaCopy first;
+    first.type = TandaType::Vals;
+    first.name = QStringLiteral("Valses 1");
+    first.tracks = {m_b, m_c};
+    TandaEditor::TandaCopy second;
+    second.tracks = {m_d};
+    const QVector<TandaEditor::TandaCopy> decoded =
+            TandaEditor::decodeTandas(TandaEditor::encodeTandas({first, second}));
+    ASSERT_EQ(2, decoded.size());
+    EXPECT_EQ(TandaType::Vals, decoded.at(0).type);
+    EXPECT_EQ(QStringLiteral("Valses 1"), decoded.at(0).name);
+    EXPECT_EQ(QVector<TrackId>({m_b, m_c}), decoded.at(0).tracks);
+    EXPECT_EQ(TandaType::Tango, decoded.at(1).type);
+    EXPECT_EQ(QVector<TrackId>({m_d}), decoded.at(1).tracks);
+    EXPECT_TRUE(TandaEditor::decodeTandas(QByteArray("not json")).isEmpty());
+}
+
+TEST_F(PlaylistTandaEditorTest, ASingleTrackFromATandaGoesInPlain) {
+    const int target = newPlaylist(QStringLiteral("Queue"), {m_a, m_d});
+    PlaylistTableModel source(nullptr, trackCollectionManager(), "playlist_tanda_single");
+    source.selectPlaylist(target);
+    source.select();
+    PlaylistTandaEditor to(dao(), db());
+    to.showPlaylist(target);
+    source.setTandaQueueState(to.tandaState());
+    TandaQueueModel model(&source, to.tandaState());
+    model.setEditor(&to);
+    model.setPlaylistMode(true);
+    ASSERT_EQ(1, model.addTracksWithTrackIds(QModelIndex(), {m_b}, nullptr));
+    EXPECT_EQ(QVector<TrackId>({m_a, m_d, m_b}), dao().getTrackIdsInPlaylistOrder(target));
+    EXPECT_TRUE(to.tandaState()->spans().isEmpty());
 }
 
 // A performance mark is a queue matter (2026-12-06): a playlist shows the

@@ -149,6 +149,10 @@ class TandaQueueModel final : public QAbstractProxyModel, public TrackModel {
     /// track's category (cortina, performance) is the role it was played with,
     /// and there are no queue checks.
     void setReadOnly(bool readOnly);
+    /// The tandas shown, also when they cannot be edited (History).
+    TandaQueueState* tandaState() const {
+        return m_pState;
+    }
     bool isReadOnly() const {
         return m_readOnly;
     }
@@ -177,6 +181,7 @@ class TandaQueueModel final : public QAbstractProxyModel, public TrackModel {
     /// Whether tandas can be made or moved by position right now: an editable
     /// list that is not searched, so every row is shown where it is stored.
     bool canEditTandaPositions() const;
+    bool canAddTandaToQueue() const;
 
     /// Whether this tanda is shown as one line. A search in a read-only list
     /// shows every tanda expanded, so that no match is hidden.

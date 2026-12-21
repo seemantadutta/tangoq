@@ -11,6 +11,7 @@
 #include <QTimer>
 #include <QUuid>
 
+#include "library/autodj/tandaeditor.h"
 #include "library/autodj/wtandaview.h"
 
 class QAction;
@@ -18,7 +19,6 @@ class QDragEnterEvent;
 class QDragMoveEvent;
 class QDropEvent;
 class QMenu;
-class TandaEditor;
 class TandaQueueModel;
 class TandaQueueState;
 enum class TandaType;
@@ -71,6 +71,19 @@ class WTandaQueueView final : public WTandaView {
     /// keyboard: the rows shown are not where they are stored (2026-12-05).
     bool isSearchedPlaylist() const;
     bool selectedRowsAreHeaders() const;
+    /// The selected tandas, top to bottom, or only this one when it is not
+    /// selected: what a header menu or drag sends to another list.
+    QVector<QUuid> selectedTandaIdsWith(const QUuid& id) const;
+    QVector<TandaEditor::TandaCopy> tandaCopiesFor(const QUuid& id) const;
+    /// Starts dragging this tanda: to move it within this list, or to copy it
+    /// into another as a tanda. Other targets receive its tracks.
+    void startTandaDrag(const QUuid& id);
+    /// Whether a drag from another list brings tandas this list can take.
+    bool acceptsTandasFrom(const QDropEvent* pEvent) const;
+    /// The one-based list position a drop at this point lands on: a header
+    /// stands for its tanda's first track, and past the last row is the
+    /// list's size + 1. -1 when there is no list.
+    int dropPosition(const QPoint& position) const;
     QVector<int> selectedQueuePositions(bool* pAllLeaves = nullptr) const;
     bool canClassifySelection() const;
     bool selectionContainsTandaLeaves() const;

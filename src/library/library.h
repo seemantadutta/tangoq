@@ -17,6 +17,7 @@
 
 class AnalysisFeature;
 class AutoDJFeature;
+class TandaEditor;
 class BrowseFeature;
 class ControlObject;
 class CrateFeature;
@@ -64,6 +65,10 @@ class Library: public QObject {
     }
 
     TrackCollectionManager* trackCollectionManager() const;
+
+    /// Edits the tandas of the Auto DJ queue, e.g. to add a playlist's tanda.
+    /// Null before the Auto DJ feature exists.
+    TandaEditor* autoDJTandaEditor() const;
 
     TrackAnalysisScheduler::Pointer createTrackAnalysisScheduler(
             int numWorkerThreads,

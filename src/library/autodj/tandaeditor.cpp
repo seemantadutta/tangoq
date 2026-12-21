@@ -8,8 +8,9 @@
 #include "library/autodj/tandaeditor.h"
 
 #include <QCoreApplication>
-
-#include "library/autodj/tandaqueuestate.h"
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 
 namespace {
 
@@ -18,6 +19,8 @@ QString tr(const char* text) {
 }
 
 } // namespace
+
+const char* const TandaEditor::kTandaMimeType = "application/x-tangoq-tandas";
 
 QUuid TandaEditor::makeTanda(
         const QVector<int>& oneBasedPositions, TandaType type, QString* pError) {
@@ -73,4 +76,96 @@ bool TandaEditor::moveTandaDown(const QUuid& id, QString* pError) {
         destination = pSpan->anchorPosition + static_cast<int>(pNext->members.size());
     }
     return moveTanda(id, destination, pError);
+}
+
+QVector<QUuid> TandaEditor::addTandas(
+        const QVector<TandaCopy>& tandas, int oneBasedPosition, QString* pError) {
+    QVector<QUuid> added;
+    TandaQueueState* pState = tandaState();
+    int position = oneBasedPosition;
+    QVector<int> positions;
+    for (const TandaCopy& tanda : tandas) {
+        if (tanda.tracks.isEmpty()) {
+            continue;
+        }
+        const int size = static_cast<int>(pState->queueSnapshot().size());
+        if (position <= 0 || position > size) {
+            position = size + 1;
+        } else if (const TandaSpan* pSpan = pState->spanAtPosition(position)) {
+            if (pSpan->anchorPosition < position) {
+                position = pSpan->anchorPosition + static_cast<int>(pSpan->members.size());
+            }
+        }
+        if (!insertTracks(tanda.tracks, position, pError)) {
+            break;
+        }
+        positions.clear();
+        positions.reserve(tanda.tracks.size());
+        for (int offset = 0; offset < tanda.tracks.size(); ++offset) {
+            positions.append(position + offset);
+        }
+        const QUuid id = pState->classify(positions, tanda.type, pError);
+        if (id.isNull()) {
+            break;
+        }
+        if (!tanda.name.isEmpty()) {
+            pState->setName(id, tanda.name);
+        }
+        added.append(id);
+        position += static_cast<int>(tanda.tracks.size());
+    }
+    return added;
+}
+
+TandaEditor::TandaCopy TandaEditor::copyOf(const TandaSpan& span) {
+    TandaCopy copy;
+    copy.type = span.type;
+    copy.name = span.name;
+    copy.tracks = span.members;
+    return copy;
+}
+
+QByteArray TandaEditor::encodeTandas(const QVector<TandaCopy>& tandas) {
+    QJsonArray array;
+    for (const TandaCopy& tanda : tandas) {
+        QJsonArray tracks;
+        for (const TrackId& trackId : tanda.tracks) {
+            tracks.append(trackId.toVariant().toLongLong());
+        }
+        QJsonObject object;
+        object.insert(QStringLiteral("type"), TandaQueueState::typeToString(tanda.type));
+        object.insert(QStringLiteral("name"), tanda.name);
+        object.insert(QStringLiteral("tracks"), tracks);
+        array.append(object);
+    }
+    return QJsonDocument(array).toJson(QJsonDocument::Compact);
+}
+
+QVector<TandaEditor::TandaCopy> TandaEditor::decodeTandas(const QByteArray& data) {
+    QVector<TandaCopy> tandas;
+    const QJsonDocument document = QJsonDocument::fromJson(data);
+    if (!document.isArray()) {
+        return tandas;
+    }
+    const QJsonArray array = document.array();
+    for (const QJsonValue& value : array) {
+        const QJsonObject object = value.toObject();
+        TandaCopy tanda;
+        if (!TandaQueueState::typeFromString(
+                    object.value(QStringLiteral("type")).toString(), &tanda.type)) {
+            tanda.type = TandaType::Tango;
+        }
+        tanda.name = object.value(QStringLiteral("name")).toString();
+        const QJsonArray tracks = object.value(QStringLiteral("tracks")).toArray();
+        for (const QJsonValue& track : tracks) {
+            const TrackId trackId(QVariant(track.toVariant().toLongLong()));
+            if (trackId.isValid()) {
+                tanda.tracks.append(trackId);
+            }
+        }
+        if (!tanda.tracks.isEmpty()) {
+            tandas.append(tanda);
+        }
+    }
+    return tandas;
 }

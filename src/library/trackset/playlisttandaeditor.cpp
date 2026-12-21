@@ -112,3 +112,21 @@ bool PlaylistTandaEditor::moveTanda(
     }
     return m_pState->applyWholeTandaMove(id, newAnchorPosition);
 }
+
+bool PlaylistTandaEditor::insertTracks(
+        const QVector<TrackId>& tracks, int oneBasedPosition, QString* pError) {
+    if (refuseIfLocked(pError)) {
+        return false;
+    }
+    const QList<TrackId> trackIds(tracks.cbegin(), tracks.cend());
+    const int added = m_playlistDao.insertTracksIntoPlaylist(
+            trackIds, m_playlistId, oneBasedPosition);
+    m_pState->reconcileQueue(m_playlistDao.getTrackIdsInPlaylistOrder(m_playlistId));
+    if (added != trackIds.size()) {
+        if (pError) {
+            *pError = tr("The tanda could not be added to the playlist.");
+        }
+        return false;
+    }
+    return true;
+}
