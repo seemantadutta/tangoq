@@ -763,7 +763,10 @@ namespace {
 const QString kEndedSessionKey = QStringLiteral("tangoq.history.ended_session");
 constexpr qint64 kContinueWithinSecs = 60 * 60;
 
-QString sessionKey(const QSqlDatabase& database, int playlistId) {
+} // namespace
+
+// static
+QString SetlogFeature::sessionKey(const QSqlDatabase& database, int playlistId) {
     QSqlQuery query(database);
     query.prepare(QStringLiteral("SELECT date_created FROM Playlists WHERE id = :id"));
     query.bindValue(QStringLiteral(":id"), playlistId);
@@ -773,8 +776,6 @@ QString sessionKey(const QSqlDatabase& database, int playlistId) {
     return QStringLiteral("%1 %2").arg(QString::number(playlistId),
             query.value(0).toString());
 }
-
-} // namespace
 
 // static
 int SetlogFeature::tangoSessionToContinue(

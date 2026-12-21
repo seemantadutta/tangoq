@@ -964,6 +964,7 @@ add_library(mixxx-lib STATIC EXCLUDE_FROM_ALL
   src/library/autodj/tandaqueuemodel.cpp
   src/library/autodj/tandaqueuestate.cpp
   src/library/autodj/playedtandas.cpp
+  src/library/autodj/queueresume.cpp
   src/library/autodj/tangoplay.cpp
   src/library/autodj/tandaqueuechecks.cpp
   src/library/autodj/wtandaqueueview.cpp
