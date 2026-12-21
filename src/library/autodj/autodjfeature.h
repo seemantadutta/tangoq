@@ -73,7 +73,7 @@ class AutoDJFeature : public LibraryFeature, public TandaEditor {
   signals:
     // Tango mode: TangoQ started a queued track, described as it was played
     // (its role, LIVE, and its tanda) for the history.
-    void tangoTrackStarted(const TangoPlay& play);
+    void tangoTrackStarted(const TangoPlay& play, int row);
 
   public:
     // TandaEditor

@@ -10,9 +10,11 @@
 #include "library/autodj/autodjfeature.h"
 #include "library/autodj/autodjprocessor.h"
 #include "library/autodj/cortinaregistry.h"
+#include "library/autodj/queueresume.h"
 #include "library/autodj/wtandaqueueview.h"
 #include "library/banshee/bansheefeature.h"
 #include "library/browse/browsefeature.h"
+#include "library/playlisttablemodel.h"
 #ifdef __ENGINEPRIME__
 #include "library/export/libraryexporter.h"
 #endif
@@ -92,6 +94,11 @@ Library::Library(
     CortinaRegistry::instance().attachDatabase(
             m_pTrackCollectionManager->internalCollection()->database());
 
+    m_pResume = std::make_unique<QueueResume>(
+            m_pTrackCollectionManager->internalCollection()->database());
+
+    m_pResume->begin();
+
     // TODO(rryan) -- turn this construction / adding of features into a static
     // method or something -- CreateDefaultLibrary
     m_pMixxxLibraryFeature = new MixxxLibraryFeature(
@@ -130,10 +137,36 @@ Library::Library(
     SetlogFeature* pSetlogFeature = new SetlogFeature(this, UserSettingsPointer(m_pConfig));
     // TangoQ history: one session per TangoQ run, logging every track TangoQ
     // starts, until the queue is reset.
+    auto* processor = m_pAutoDJFeature->autoDJProcessor();
+    auto* queue = processor->getTableModel();
     connect(m_pAutoDJFeature,
             &AutoDJFeature::tangoTrackStarted,
             pSetlogFeature,
-            &SetlogFeature::slotTangoTrackStarted);
+            [this, pSetlogFeature, queue](const TangoPlay& play, int row) {
+                pSetlogFeature->slotTangoTrackStarted(play);
+                m_pResume->save(*queue,
+                        row,
+                        pSetlogFeature->currentSessionId(),
+                        play.live,
+                        false);
+            });
+    connect(processor, &AutoDJProcessor::keepQueueWaiting, this, [this, queue](int row) {
+        const bool live = ControlObject::get(ConfigKey(
+                                  QStringLiteral("[AutoDJ]"), QStringLiteral("live_mode"))) > 0.0;
+        m_pResume->waitFor(*queue, row, live);
+    });
+    connect(processor, &AutoDJProcessor::liveChanged, this, [this](bool live) {
+        m_pResume->setLive(live);
+    });
+    connect(processor, &AutoDJProcessor::keepQueueSetReset, this, [this]() {
+        m_pResume->clear();
+    });
+    connect(processor,
+            &AutoDJProcessor::queueRestored,
+            this,
+            [this, queue](int row, const QString& artist) {
+                emit queueResumed(row + 1, queue->rowCount(), artist);
+            });
     connect(m_pAutoDJFeature->autoDJProcessor(),
             &AutoDJProcessor::keepQueueSetReset,
             pSetlogFeature,
@@ -285,6 +318,15 @@ Library::Library(
     m_editMetadataSelectedClick = m_pConfig->getValue(
             kEditMetadataSelectedClickConfigKey,
             kEditMetadataSelectedClickDefault);
+}
+
+void Library::resumeQueue() {
+    auto* processor = m_pAutoDJFeature->autoDJProcessor();
+    auto* queue = processor->getTableModel();
+    const auto point = m_pResume->resolve(*queue);
+    if (point.row >= 0) {
+        processor->restoreQueueEntry(point.row, point.live);
+    }
 }
 
 Library::~Library() {

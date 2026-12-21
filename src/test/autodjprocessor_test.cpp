@@ -727,6 +727,7 @@ TEST_F(AutoDJProcessorTest, History_AnEditDuringTheTandaGapKeepsTheNextPlay) {
     deck2.fakeTrackLoadedEvent(pSecond);
     ASSERT_EQ(1, started.count());
 
+    QSignalSpy waiting(pProcessor.data(), &AutoDJProcessor::keepQueueWaiting);
     // The first track ends: the gap starts and the second track waits.
     EXPECT_CALL(*pProcessor, emitLoadTrackToPlayer(_, QString("[Channel1]"), false))
             .Times(testing::AnyNumber());
@@ -734,6 +735,8 @@ TEST_F(AutoDJProcessorTest, History_AnEditDuringTheTandaGapKeepsTheNextPlay) {
     ASSERT_DOUBLE_EQ(0.0, deck1.play.get());
     ASSERT_DOUBLE_EQ(0.0, deck2.play.get());
 
+    ASSERT_EQ(1, waiting.count());
+    EXPECT_EQ(1, waiting.first().first().toInt());
     // An edit during the gap.
     pAutoDJTableModel->appendTrack(firstId);
 
@@ -1166,7 +1169,10 @@ TEST_F(AutoDJProcessorTest, FadePlayingCortinaNowStartsFadeOutImmediately) {
     deck2.fakeTrackLoadedEvent(pCortina);
 
     EXPECT_CALL(*pProcessor, emitLoadTrackToPlayer(_, QString("[Channel1]"), false));
+    QSignalSpy started(pProcessor.data(), &AutoDJProcessor::keepQueueTrackStarted);
     deck1.playposition.set(1.0);
+    ASSERT_EQ(1, started.count());
+    EXPECT_EQ(cortinaId, started.first().first().value<TrackPointer>()->getId());
     ASSERT_TRUE(deck2.play.toBool());
 
     // The cortina is in its normal hold section here.
@@ -1181,6 +1187,14 @@ TEST_F(AutoDJProcessorTest, FadePlayingCortinaNowStartsFadeOutImmediately) {
     EXPECT_LT(deck2.autodjFadeGain.get(), 0.7);
     EXPECT_GT(deck2.autodjFadeGain.get(), 0.0);
     EXPECT_TRUE(deck2.play.toBool());
+
+    // The silent tail still belongs to this cortina for crash recovery.
+    QSignalSpy waiting(pProcessor.data(), &AutoDJProcessor::keepQueueWaiting);
+    pProcessor->setTandaGapSeconds(5);
+    deck2.playposition.set(0.85);
+    EXPECT_FALSE(deck2.play.toBool());
+    EXPECT_TRUE(waiting.isEmpty());
+    EXPECT_EQ(1, started.count());
 
     CortinaRegistry::instance().unmark(cortinaId);
     ControlObject::set(ConfigKey("[AutoDJ]", "keep_queue"), 0.0);
@@ -1477,11 +1491,14 @@ TEST_F(AutoDJProcessorTest, PauseAfter_StopsInsteadOfStartingNextTanda) {
     EXPECT_DOUBLE_EQ(
             40.0, ControlObject::get(ConfigKey("[AutoDJ]", "hud_countdown_seconds")));
 
+    QSignalSpy waiting(pProcessor.data(), &AutoDJProcessor::keepQueueWaiting);
     // The marked track plays out, and only then does Auto DJ stop.
     EXPECT_CALL(*pProcessor, emitAutoDJStateChanged(AutoDJProcessor::ADJ_DISABLED));
     deck1.playposition.set(1.0);
     deck1.play.set(0.0);
     EXPECT_EQ(AutoDJProcessor::ADJ_DISABLED, pProcessor->getState());
+    ASSERT_EQ(1, waiting.count());
+    EXPECT_EQ(1, waiting.first().first().toInt());
     EXPECT_TRUE(pAutoDJTableModel->isActivePauseAfterRow(0));
     EXPECT_DOUBLE_EQ(3.0, ControlObject::get(ConfigKey("[AutoDJ]", "hud_next_kind")));
     EXPECT_DOUBLE_EQ(
@@ -3659,4 +3676,31 @@ TEST_F(QueueEditTest, OnlyThePlayingRowIsFixed) {
     // A stopped set has nothing playing, so everything moves.
     ASSERT_EQ(AutoDJProcessor::ADJ_OK, pProcessor->toggleAutoDJ(false));
     EXPECT_TRUE(pProcessor->canMoveQueueRow(0));
+}
+
+TEST_F(AutoDJProcessorTest, ResumeLoadsTheSelectedEntryWithoutPlaying) {
+    pProcessor->lockTangoModeOn();
+    const TrackId first = addTrackToCollection(kTrackLocationTest);
+    const TrackId second = addTrackToCollection(kTrackLocationTest2);
+    auto* model = pProcessor->getTableModel();
+    model->appendTrack(first);
+    model->appendTrack(second);
+    EXPECT_CALL(*pProcessor, emitLoadTrackToPlayer(_, QString("[Channel1]"), false))
+            .WillOnce(testing::Invoke([&](TrackPointer track, const QString&, bool) {
+                EXPECT_EQ(second, track->getId());
+                deck1.slotLoadTrack(track, false);
+                deck1.playposition.set(0.52);
+                deck1.fakeTrackLoadedEvent(track);
+            }));
+    QSignalSpy started(pProcessor.data(), &AutoDJProcessor::keepQueueTrackStarted);
+    QSignalSpy restored(pProcessor.data(), &AutoDJProcessor::queueRestored);
+    EXPECT_FALSE(pProcessor->restoreQueueEntry(2, true));
+    EXPECT_TRUE(pProcessor->restoreQueueEntry(1, true));
+    EXPECT_EQ(1, restored.count());
+    EXPECT_EQ(AutoDJProcessor::ADJ_DISABLED, pProcessor->getState());
+    EXPECT_DOUBLE_EQ(0.0, deck1.playposition.get());
+    EXPECT_DOUBLE_EQ(1.0, ControlObject::get(ConfigKey("[AutoDJ]", "live_mode")));
+    EXPECT_TRUE(started.isEmpty());
+    EXPECT_DOUBLE_EQ(0.0, deck1.play.get());
+    EXPECT_DOUBLE_EQ(0.0, deck2.play.get());
 }

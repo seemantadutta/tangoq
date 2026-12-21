@@ -23,6 +23,7 @@
 #include "effects/effectsmanager.h"
 #include "engine/enginemixer.h"
 #include "library/autodj/playedtandas.h"
+#include "library/autodj/queueresume.h"
 #include "library/coverartcache.h"
 #include "library/library.h"
 #include "library/library_prefs.h"
@@ -1061,6 +1062,7 @@ void CoreServices::finalize() {
     CLEAR_AND_CHECK_DELETED(m_pTrackCollectionManager);
 
     qDebug() << t.elapsed(false).debugMillisWithUnit() << "closing database connection(s)";
+    QueueResume(mixxx::DbConnectionPooled(m_pDbConnectionPool)).finish();
     m_pDbConnectionPool->destroyThreadLocalConnection();
     m_pDbConnectionPool.reset(); // should drop the last reference
 

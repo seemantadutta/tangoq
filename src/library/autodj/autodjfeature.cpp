@@ -106,9 +106,10 @@ AutoDJFeature::AutoDJFeature(Library* pLibrary,
                                           QStringLiteral("[AutoDJ]"),
                                           QStringLiteral("live_mode"))) > 0.0;
                 emit tangoTrackStarted(tangoplay::describe(pTrack,
-                        oneBasedQueuePosition,
-                        m_pTandaQueueState.get(),
-                        live));
+                                               oneBasedQueuePosition,
+                                               m_pTandaQueueState.get(),
+                                               live),
+                        oneBasedQueuePosition - 1);
             });
     const auto reconcileTandas = [this](const QSet<int>& playlistIds) {
         if (!m_tandaMoveInProgress && playlistIds.contains(m_iAutoDJPlaylistId)) {

@@ -285,6 +285,9 @@ AutoDJProcessor::AutoDJProcessor(
           m_stopGuardArmed(false),
           m_bStopWhenLastTrackEnds(false),
           m_bPauseAfterPending(false) {
+    connect(&m_liveMode, &ControlObject::valueChanged, this, [this](double value) {
+        emit liveChanged(value > 0.0);
+    });
     m_pAutoDJTableModel = make_parented<PlaylistTableModel>(
             this, pTrackCollectionManager, "mixxx.db.model.autodj");
     m_pAutoDJTableModel->selectPlaylist(iAutoDJPlaylistId);
@@ -2553,6 +2556,7 @@ void AutoDJProcessor::slotCortinaGapElapsed() {
             if (!pNextDeck->isPlaying()) {
                 // No next track and the DJ hasn't taken over: complete the set.
                 cancelCortinaFade();
+                emit keepQueueWaiting(m_keepQueueRow);
                 m_bStopWhenLastTrackEnds = true;
                 toggleAutoDJ(false);
                 return;
@@ -2587,6 +2591,7 @@ void AutoDJProcessor::slotCortinaGapElapsed() {
             cancelCortinaFade();
             // Marks this as an automatic stop, so the LIVE guard lets it through
             // instead of waiting for a confirmation that will never come.
+            emit keepQueueWaiting(m_keepQueueRow);
             m_bPauseAfterPending = true;
             toggleAutoDJ(false);
             return;
@@ -2871,6 +2876,44 @@ void AutoDJProcessor::controlKeepQueueChangeRequest(double value) {
     // *request* and lands here, so this is the path that actually runs.
     m_keepQueueOff.set(enabled ? 0.0 : 1.0);
     m_pConfig->setValue(ConfigKey(kPreferenceGroup, QStringLiteral("KeepQueue")), enabled);
+}
+
+bool AutoDJProcessor::restoreQueueEntry(int row, bool live) {
+    auto* deck = getLeftDeck();
+    if (!keepQueueEnabled() || m_eState != ADJ_DISABLED || !deck ||
+            anyDeckPlaying() || deck->loading || deck->getLoadedTrack() ||
+            row < 0 || row >= m_pAutoDJTableModel->rowCount()) {
+        return false;
+    }
+    const auto track = m_pAutoDJTableModel->getTrack(m_pAutoDJTableModel->index(row, 0));
+    if (!track || !track->getFileInfo().checkFileExists()) {
+        return false;
+    }
+    m_keepQueueRow = row;
+    m_keepQueueAnchorId = row > 0
+            ? m_pAutoDJTableModel->getTrackId(m_pAutoDJTableModel->index(row - 1, 0))
+            : TrackId();
+    rememberKeepQueueAnchorRow();
+    invalidateRemainingSetDuration();
+    // The deck may first load a saved cue. Seek only on the matching load,
+    // before enabling LIVE, and never issue a play command.
+    connect(
+            deck,
+            &DeckAttributes::trackLoaded,
+            this,
+            [this, row, id = track->getId(), live](
+                    DeckAttributes* loaded, TrackPointer current) {
+                if (current && current->getId() == id && !loaded->isPlaying() &&
+                        m_eState == ADJ_DISABLED && row == m_keepQueueRow) {
+                    loaded->setPlayPosition(0.0);
+                    setCrossfader(-1.0);
+                    m_liveMode.set(live ? 1.0 : 0.0);
+                    emit queueRestored(row, current->getArtist());
+                }
+            },
+            Qt::SingleShotConnection);
+    emitLoadTrackToPlayer(track, deck->group, false);
+    return true;
 }
 
 void AutoDJProcessor::lockTangoModeOn() {
@@ -3166,6 +3209,9 @@ void AutoDJProcessor::playerPlayChanged(DeckAttributes* thisDeck, bool playing) 
     if (!playing && thisDeck->playPosition() >= 1.0 && automaticStopPending() &&
             m_cortinaFadePhase != CortinaFadePhase::BeforeGap &&
             !anyDeckPlaying()) {
+        if (keepQueueEnabled()) {
+            emit keepQueueWaiting(m_keepQueueRow);
+        }
         // Left set deliberately: toggleAutoDJ() reads it to tell this automatic
         // stop from a manual one (so the LIVE stop-guard stays out of the way)
         // and clears it itself.
@@ -3818,6 +3864,11 @@ void AutoDJProcessor::startTandaGap(DeckAttributes* pFromDeck, DeckAttributes* p
         return;
     }
 
+    // A regular gap belongs to the waiting song. A cortina owns its
+    // silent tail until the next song actually starts.
+    if (keepQueueEnabled() && !isCortina(pFromDeck->getLoadedTrack())) {
+        emit keepQueueWaiting(m_keepQueueRow);
+    }
     m_pTandaFromDeck = pFromDeck;
     m_pTandaToDeck = pToDeck;
     m_tandaToTrackId = TrackId(pToTrack->getId());
