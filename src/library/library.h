@@ -69,6 +69,11 @@ class Library: public QObject {
     /// Edits the tandas of the Auto DJ queue, e.g. to add a playlist's tanda.
     /// Null before the Auto DJ feature exists.
     TandaEditor* autoDJTandaEditor() const;
+    /// Adds tandas at the bottom of a playlist, as tandas. They come as
+    /// TandaEditor::encodeTandas() makes them. Returns how many arrived.
+    int addTandasToPlaylist(int playlistId,
+            const QByteArray& encodedTandas,
+            QString* pError = nullptr);
 
     TrackAnalysisScheduler::Pointer createTrackAnalysisScheduler(
             int numWorkerThreads,

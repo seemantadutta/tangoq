@@ -32,6 +32,11 @@ class PlaylistTandaEditor : public QObject, public TandaEditor {
     int playlistId() const {
         return m_playlistId;
     }
+    /// Adds the tandas at the bottom of any playlist: through this editor
+    /// when it is the one shown, so the view follows, else directly.
+    QVector<QUuid> addTandasTo(int playlistId,
+            const QVector<TandaCopy>& tandas,
+            QString* pError = nullptr);
 
     // TandaEditor
     TandaQueueState* tandaState() const override {

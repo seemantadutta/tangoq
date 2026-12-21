@@ -130,3 +130,13 @@ bool PlaylistTandaEditor::insertTracks(
     }
     return true;
 }
+
+QVector<QUuid> PlaylistTandaEditor::addTandasTo(
+        int playlistId, const QVector<TandaCopy>& tandas, QString* pError) {
+    if (playlistId == m_playlistId) {
+        return addTandas(tandas, 0, pError);
+    }
+    PlaylistTandaEditor other(m_playlistDao, m_database);
+    other.showPlaylist(playlistId);
+    return other.addTandas(tandas, 0, pError);
+}

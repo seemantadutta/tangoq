@@ -5,6 +5,7 @@
 #include <QUrl>
 #include <QVariant>
 
+#include "library/autodj/tandaeditor.h"
 #include "library/trackset/baseplaylistfeature.h"
 #include "preferences/usersettings.h"
 
@@ -24,6 +25,7 @@ class PlaylistFeature : public BasePlaylistFeature {
 
     QVariant title() override;
 
+    bool dropTandasOnChild(const QModelIndex& index, const QByteArray& encodedTandas) override;
     bool dropAcceptChild(const QModelIndex& index,
             const QList<QUrl>& urls,
             QObject* pSource) override;
@@ -32,6 +34,11 @@ class PlaylistFeature : public BasePlaylistFeature {
   public slots:
     void onRightClick(const QPoint& globalPos) override;
     void onRightClickChild(const QPoint& globalPos, const QModelIndex& index) override;
+
+    /// TangoQ: adds the tandas at the bottom of a playlist, as tandas.
+    QVector<QUuid> addTandasToPlaylist(int playlistId,
+            const QVector<TandaEditor::TandaCopy>& tandas,
+            QString* pError = nullptr);
 
   private slots:
     void slotPlaylistTableChanged(int playlistId) override;

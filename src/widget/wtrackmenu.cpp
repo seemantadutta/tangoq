@@ -1912,6 +1912,11 @@ void WTrackMenu::addSelectionToPlaylist(int iPlaylistId) {
         }
     }
 
+    if (m_playlistSender) {
+        m_playlistSender(iPlaylistId);
+        return;
+    }
+
     // TODO(XXX): Care whether the append succeeded.
     m_pLibrary->trackCollectionManager()->unhideTracks(trackIds);
     playlistDao.appendTracksToPlaylist(trackIds, iPlaylistId);

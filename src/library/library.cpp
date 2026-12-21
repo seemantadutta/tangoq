@@ -296,6 +296,18 @@ TandaEditor* Library::autoDJTandaEditor() const {
     return m_pAutoDJFeature;
 }
 
+int Library::addTandasToPlaylist(
+        int playlistId, const QByteArray& encodedTandas, QString* pError) {
+    if (!m_pPlaylistFeature) {
+        return 0;
+    }
+    return static_cast<int>(m_pPlaylistFeature
+                    ->addTandasToPlaylist(playlistId,
+                            TandaEditor::decodeTandas(encodedTandas),
+                            pError)
+                    .size());
+}
+
 TrackCollectionManager* Library::trackCollectionManager() const {
     // Cannot be implemented inline due to forward declarations
     return m_pTrackCollectionManager;

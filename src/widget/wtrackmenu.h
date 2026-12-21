@@ -3,6 +3,7 @@
 #include <QMenu>
 #include <QModelIndex>
 #include <QPointer>
+#include <functional>
 #include <memory>
 
 #include "analyzer/analyzertrack.h"
@@ -102,6 +103,12 @@ class WTrackMenu : public QMenu {
     /// menu has none. The tanda header's own menu shows it too.
     QMenu* playlistMenu() const {
         return m_pPlaylistMenu.get();
+    }
+    /// While set, choosing a playlist (or creating one) in that submenu calls
+    /// this with its id instead of adding the loaded tracks. A tanda header
+    /// menu uses it to add whole tandas. Pass an empty function to clear it.
+    void setPlaylistSender(std::function<void(int)> sender) {
+        m_playlistSender = std::move(sender);
     }
 
     void loadTrack(
@@ -421,6 +428,7 @@ class WTrackMenu : public QMenu {
     QList<UpdateExternalTrackCollection> m_updateInExternalTrackCollections;
 
     bool m_bPlaylistMenuLoaded;
+    std::function<void(int)> m_playlistSender;
     bool m_bCrateMenuLoaded;
 
     Features m_eActiveFeatures;
