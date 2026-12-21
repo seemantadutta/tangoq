@@ -859,18 +859,28 @@ void WTandaQueueView::showTandaHeaderMenu(
             toggleTanda(id);
         });
     }
-    // Add the selected tandas to a playlist: the track menu's own submenu,
-    // where a header stands for all its tracks, also when it is collapsed.
-    if (WTrackMenu* pTrackMenu = trackMenu()) {
-        const QModelIndexList indices =
+    // Add the selected tandas to a playlist, as tandas: the track menu's own
+    // submenu, so it lists the same playlists and can create one.
+    WTrackMenu* pTrackMenu = trackMenu();
+    const QVector<TandaEditor::TandaCopy> copies = tandaCopiesFor(id);
+    if (pTrackMenu && pTrackMenu->playlistMenu() && !copies.isEmpty() && library()) {
+        QModelIndexList indices =
                 selectionModel() ? selectionModel()->selectedRows() : QModelIndexList();
-        if (!indices.isEmpty() && pTrackMenu->playlistMenu()) {
-            pTrackMenu->loadTrackModelIndices(indices);
-            menu.addSeparator();
-            menu.addMenu(pTrackMenu->playlistMenu());
+        if (indices.isEmpty()) {
+            indices = {currentIndex()};
         }
+        pTrackMenu->loadTrackModelIndices(indices);
+        const QByteArray encoded = TandaEditor::encodeTandas(copies);
+        pTrackMenu->setPlaylistSender([this, encoded](int playlistId) {
+            QString error;
+            if (library()->addTandasToPlaylist(playlistId, encoded, &error) == 0 &&
+                    !error.isEmpty()) {
+                showError(error);
+            }
+        });
+        menu.addSeparator();
+        menu.addMenu(pTrackMenu->playlistMenu());
     }
-    const auto copies = tandaCopiesFor(id);
     // Copy whole tandas from playlists (including locked ones) and History.
     TandaEditor* pQueueEditor = library() ? library()->autoDJTandaEditor() : nullptr;
     if (pQueueEditor && !copies.isEmpty() && tandaModel()->canAddTandaToQueue()) {
@@ -885,6 +895,9 @@ void WTandaQueueView::showTandaHeaderMenu(
     }
     if (!pEditor) {
         menu.exec(globalPos);
+        if (pTrackMenu) {
+            pTrackMenu->setPlaylistSender({});
+        }
         return;
     }
     menu.addSeparator();
@@ -901,6 +914,9 @@ void WTandaQueueView::showTandaHeaderMenu(
         });
     }
     menu.exec(globalPos);
+    if (pTrackMenu) {
+        pTrackMenu->setPlaylistSender({});
+    }
 }
 
 void WTandaQueueView::moveRows(QList<int> selectedRows, int destRow) {

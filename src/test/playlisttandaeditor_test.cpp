@@ -526,6 +526,13 @@ TEST_F(PlaylistTandaEditorTest, SearchAllowsCopiesAndIncomingAppendsButNoEdits) 
     model.moveTrack(track, model.index(0, 0));
     EXPECT_EQ(QVector<TrackId>({m_a, m_b, m_c}), dao().getTrackIdsInPlaylistOrder(playlist));
 
+    // Other views append directly to the playlist, outside the filtered view.
+    TandaEditor::TandaCopy copy;
+    copy.tracks = {m_d, m_a};
+    ASSERT_EQ(1, editor.addTandasTo(playlist, {copy}, nullptr).size());
+    EXPECT_EQ(QVector<TrackId>({m_a, m_b, m_c, m_d, m_a}),
+            dao().getTrackIdsInPlaylistOrder(playlist));
+    EXPECT_TRUE(model.isLocked());
     model.search(QString());
     EXPECT_FALSE(model.isLocked());
     EXPECT_EQ(&editor, model.editor());
@@ -726,6 +733,80 @@ TEST_F(PlaylistTandaEditorTest, ASingleTrackFromATandaGoesInPlain) {
     ASSERT_EQ(1, model.addTracksWithTrackIds(QModelIndex(), {m_b}, nullptr));
     EXPECT_EQ(QVector<TrackId>({m_a, m_d, m_b}), dao().getTrackIdsInPlaylistOrder(target));
     EXPECT_TRUE(to.tandaState()->spans().isEmpty());
+}
+
+// Stage 3: tandas from the queue or History go into any playlist, also one
+// that is not the playlist on screen.
+
+TEST_F(PlaylistTandaEditorTest, TandasGoIntoAPlaylistThatIsNotShown) {
+    const int shown = newPlaylist(QStringLiteral("Shown"), {m_a});
+    const int other = newPlaylist(QStringLiteral("Other"), {m_a});
+    PlaylistTandaEditor editor(dao(), db());
+    editor.showPlaylist(shown);
+    TandaEditor::TandaCopy copy;
+    copy.type = TandaType::Vals;
+    copy.name = QStringLiteral("Valses 1");
+    copy.tracks = {m_b, m_c};
+    QString error;
+    ASSERT_EQ(1, editor.addTandasTo(other, {copy}, &error).size()) << error.toStdString();
+
+    // The shown playlist is untouched and still shown.
+    EXPECT_EQ(shown, editor.playlistId());
+    EXPECT_EQ(QVector<TrackId>({m_a}), dao().getTrackIdsInPlaylistOrder(shown));
+    EXPECT_TRUE(editor.tandaState()->spans().isEmpty());
+
+    EXPECT_EQ(QVector<TrackId>({m_a, m_b, m_c}), dao().getTrackIdsInPlaylistOrder(other));
+    editor.showPlaylist(other);
+    ASSERT_EQ(1, editor.tandaState()->spans().size());
+    const TandaSpan& span = editor.tandaState()->spans().first();
+    EXPECT_EQ(2, span.anchorPosition);
+    EXPECT_EQ(TandaType::Vals, span.type);
+    EXPECT_EQ(QStringLiteral("Valses 1"), span.name);
+}
+
+TEST_F(PlaylistTandaEditorTest, TandasGoIntoTheShownPlaylistThroughItsEditor) {
+    const int shown = newPlaylist(QStringLiteral("Shown"), {m_a});
+    PlaylistTandaEditor editor(dao(), db());
+    editor.showPlaylist(shown);
+    const QUuid existing = editor.makeTanda({1}, TandaType::Tango);
+    ASSERT_FALSE(existing.isNull());
+    TandaEditor::TandaCopy copy;
+    copy.tracks = {m_b, m_c};
+    QString error;
+    ASSERT_EQ(1, editor.addTandasTo(shown, {copy}, &error).size()) << error.toStdString();
+    // Seen at once, and the existing tanda is kept.
+    EXPECT_EQ(2, editor.tandaState()->spans().size());
+    EXPECT_EQ(2, tandaRowsOf(shown));
+}
+
+TEST_F(PlaylistTandaEditorTest, HistoryTandasCanBeCopied) {
+    const int playlist = newPlaylist(QStringLiteral("History-like"), {m_a, m_b, m_c});
+    PlaylistTableModel source(nullptr, trackCollectionManager(), "playlist_tanda_history_copy");
+    source.selectPlaylist(playlist);
+    source.select();
+    PlaylistTandaEditor editor(dao(), db());
+    editor.showPlaylist(playlist);
+    const QUuid id = editor.makeTanda({2, 3}, TandaType::Milonga);
+    ASSERT_FALSE(id.isNull());
+    TandaQueueModel model(&source, editor.tandaState());
+    model.setReadOnly(true);
+    EXPECT_TRUE(model.canAddTandaToQueue());
+    // Read-only, yet its tandas are there to copy.
+    ASSERT_NE(nullptr, model.tandaState());
+    ASSERT_NE(nullptr, model.tandaState()->spanById(id));
+    const int queue = newPlaylist(QStringLiteral("Queue"), {m_d});
+    PlaylistTandaEditor to(dao(), db());
+    to.showPlaylist(queue);
+    const auto added = to.addTandas(
+            {TandaEditor::copyOf(*model.tandaState()->spanById(id))}, 0, nullptr);
+    ASSERT_EQ(1, added.size());
+    const auto* pCopy = to.tandaState()->spanById(added.first());
+    ASSERT_NE(nullptr, pCopy);
+    EXPECT_EQ(TandaType::Milonga, pCopy->type);
+    EXPECT_EQ(QVector<TrackId>({m_b, m_c}), pCopy->members);
+    EXPECT_EQ(QVector<TrackId>({m_d, m_b, m_c}), dao().getTrackIdsInPlaylistOrder(queue));
+    EXPECT_EQ(QVector<TrackId>({m_a, m_b, m_c}), dao().getTrackIdsInPlaylistOrder(playlist));
+    EXPECT_NE(nullptr, model.tandaState()->spanById(id));
 }
 
 // A performance mark is a queue matter (2026-12-06): a playlist shows the

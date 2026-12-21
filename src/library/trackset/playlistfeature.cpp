@@ -157,6 +157,16 @@ bool PlaylistFeature::dropAcceptChild(
     return m_playlistDao.appendTracksToPlaylist(trackIds, playlistId);
 }
 
+bool PlaylistFeature::dropTandasOnChild(
+        const QModelIndex& index, const QByteArray& encodedTandas) {
+    const int playlistId = playlistIdFromIndex(index);
+    if (playlistId < 0 || m_playlistDao.isPlaylistLocked(playlistId)) {
+        return false;
+    }
+    return !addTandasToPlaylist(playlistId, TandaEditor::decodeTandas(encodedTandas))
+                    .isEmpty();
+}
+
 bool PlaylistFeature::dragMoveAcceptChild(const QModelIndex& index, const QUrl& url) {
     int playlistId = playlistIdFromIndex(index);
     bool locked = m_playlistDao.isPlaylistLocked(playlistId);
@@ -411,4 +421,10 @@ QString PlaylistFeature::getRootViewHtml() const {
     html.append(QStringLiteral("<a style=\"color:#0496FF;\" href=\"create\">%1</a>")
                         .arg(createPlaylistLink));
     return html;
+}
+
+QVector<QUuid> PlaylistFeature::addTandasToPlaylist(int playlistId,
+        const QVector<TandaEditor::TandaCopy>& tandas,
+        QString* pError) {
+    return m_pTandaEditor->addTandasTo(playlistId, tandas, pError);
 }
