@@ -50,10 +50,6 @@ void LibraryTableModel::setTableModel() {
             m_pTrackCollectionManager->internalCollection()->getTrackSource());
     setSearch("");
     setDefaultSort(fieldIndex("artist"), Qt::AscendingOrder);
-
-    // Set tooltip for random sorting
-    int fi = fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_PREVIEW);
-    setHeaderData(fi, Qt::Horizontal, tr("Sort items randomly"), Qt::ToolTipRole);
 }
 
 int LibraryTableModel::addTracks(const QModelIndex& index,

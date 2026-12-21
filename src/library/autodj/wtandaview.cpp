@@ -82,7 +82,7 @@ void WTandaView::mousePressEvent(QMouseEvent* pEvent) {
     const int row = rowAt(pEvent->pos().y());
     m_pressedHeaderTandaId = {};
     const int summaryLeft = pModel ? columnViewportPosition(pModel->summaryColumn()) : -1;
-    if (pEvent->button() == Qt::LeftButton && pModel &&
+    if (pEvent->button() == Qt::LeftButton && pModel && !pModel->isSearchedPlaylist() &&
             pModel->isHeaderRow(row) && summaryLeft >= 0 &&
             pEvent->pos().x() >= summaryLeft &&
             pEvent->pos().x() < summaryLeft + kDisclosureHitWidth) {
@@ -141,7 +141,7 @@ void WTandaView::paintEvent(QPaintEvent* pEvent) {
 
     TandaQueueModel* pModel = tandaModel();
     const int firstRow = rowAt(0);
-    if (!pModel || firstRow < 0) {
+    if (!pModel || firstRow < 0 || pModel->isSearchedPlaylist()) {
         return;
     }
     int lastRow = rowAt(viewport()->height() - 1);

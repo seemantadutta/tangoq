@@ -5,12 +5,15 @@
 #include <QtDebug>
 
 #include "control/controlobject.h"
+#include "library/autodj/tandacolorpalette.h"
+#include "library/autodj/tandaqueuemodel.h"
 #include "library/library.h"
 #include "library/parser.h"
 #include "library/playlisttablemodel.h"
 #include "library/queryutil.h"
 #include "library/trackcollection.h"
 #include "library/trackcollectionmanager.h"
+#include "library/trackset/playlisttandaeditor.h"
 #include "library/treeitem.h"
 #include "moc_playlistfeature.cpp"
 #include "sources/soundsourceproxy.h"
@@ -33,12 +36,47 @@ PlaylistFeature::PlaylistFeature(Library* pLibrary, UserSettingsPointer pConfig)
     std::unique_ptr<TreeItem> pRootItem = TreeItem::newRoot(this);
     m_pSidebarModel->setRootItem(std::move(pRootItem));
     constructChildModel(kInvalidPlaylistId);
+    connect(m_pPlaylistTableModel,
+            &PlaylistTableModel::playlistSearchChanged,
+            this,
+            [this](int playlistId) {
+                const QModelIndex index = indexFromPlaylistId(playlistId);
+                if (index.isValid()) {
+                    m_pSidebarModel->getItem(index)->setSearchText(
+                            m_pPlaylistTableModel->searchForPlaylist(playlistId));
+                    m_pSidebarModel->triggerRepaint(index);
+                }
+            });
+
+    m_pTandaEditor = new PlaylistTandaEditor(m_playlistDao,
+            pLibrary->trackCollectionManager()->internalCollection()->database(),
+            this);
+    m_pTandaModel = new TandaQueueModel(m_pPlaylistTableModel,
+            m_pTandaEditor->tandaState(),
+            nullptr,
+            this,
+            TandaColorPalette::shared(pConfig));
+    m_pTandaModel->setPlaylistMode(true);
+    m_pTandaModel->setEditor(m_pTandaEditor);
+    // Edits that insert, remove or reorder tracks break up the tandas they
+    // touch, as in the queue.
+    m_pPlaylistTableModel->setTandaQueueState(m_pTandaEditor->tandaState());
+    m_pPlaylistTableModel->enablePlaylistMarks();
 
     m_pShufflePlaylistAction = new QAction(tr("Shuffle Playlist"), this);
     connect(m_pShufflePlaylistAction,
             &QAction::triggered,
             this,
             &PlaylistFeature::slotShufflePlaylist);
+}
+
+QAbstractItemModel* PlaylistFeature::trackModelForPlaylist(int playlistId) {
+    // Tandas need the stored order: a playlist is not sorted (2026-12-04).
+    m_pPlaylistTableModel->sort(m_pPlaylistTableModel->fieldIndex(
+                                        ColumnCache::COLUMN_PLAYLISTTRACKSTABLE_POSITION),
+            Qt::AscendingOrder);
+    m_pTandaEditor->showPlaylist(playlistId);
+    return m_pTandaModel;
 }
 
 QVariant PlaylistFeature::title() {
@@ -281,6 +319,7 @@ QModelIndex PlaylistFeature::constructChildModel(int selectedId) {
 }
 
 void PlaylistFeature::decorateChild(TreeItem* item, int playlistId) {
+    item->setSearchText(m_pPlaylistTableModel->searchForPlaylist(playlistId));
     if (m_playlistDao.isPlaylistLocked(playlistId)) {
         item->setIcon(
                 QIcon(":/images/library/ic_library_locked_tracklist.svg"));

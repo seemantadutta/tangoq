@@ -10,7 +10,7 @@
 #include "library/autodj/autodjfeature.h"
 #include "library/autodj/autodjprocessor.h"
 #include "library/autodj/cortinaregistry.h"
-#include "library/autodj/wtandaview.h"
+#include "library/autodj/wtandaqueueview.h"
 #include "library/banshee/bansheefeature.h"
 #include "library/browse/browsefeature.h"
 #ifdef __ENGINEPRIME__
@@ -414,8 +414,9 @@ void Library::bindSidebarWidget(WLibrarySidebar* pSidebarWidget) {
 void Library::bindLibraryWidget(
         WLibrary* pLibraryWidget, KeyboardEventFilter* pKeyboard) {
     m_pLibraryWidget = pLibraryWidget;
-    // Shows tandas where a list has them (History), else an ordinary table.
-    WTrackTableView* pTrackTableView = new WTandaView(m_pLibraryWidget,
+    // Shows tandas where a list has them: editable in playlists, read-only in
+    // History. Other lists are ordinary tables.
+    WTrackTableView* pTrackTableView = new WTandaQueueView(m_pLibraryWidget,
             m_pConfig,
             this,
             m_pLibraryWidget->getTrackTableBackgroundColorOpacity());

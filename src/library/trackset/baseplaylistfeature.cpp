@@ -7,6 +7,7 @@
 #include <QSqlTableModel>
 #include <QStandardPaths>
 
+#include "library/autodj/tandaqueuestate.h"
 #include "library/export/trackexportwizard.h"
 #include "library/library.h"
 #include "library/library_prefs.h"
@@ -212,7 +213,7 @@ void BasePlaylistFeature::activateChild(const QModelIndex& index) {
     m_lastRightClickedIndex = QModelIndex();
     emit saveModelState();
     m_pPlaylistTableModel->selectPlaylist(playlistId);
-    emit showTrackModel(m_pPlaylistTableModel);
+    emit showTrackModel(trackModelForPlaylist(playlistId));
     emit enableCoverArtDisplay(true);
 }
 
@@ -229,10 +230,15 @@ void BasePlaylistFeature::activatePlaylist(int playlistId) {
     m_lastRightClickedIndex = QModelIndex();
     emit saveModelState();
     m_pPlaylistTableModel->selectPlaylist(playlistId);
-    emit showTrackModel(m_pPlaylistTableModel);
+    emit showTrackModel(trackModelForPlaylist(playlistId));
     emit enableCoverArtDisplay(true);
     // Update selection
     emit featureSelect(this, m_lastClickedIndex);
+}
+
+QAbstractItemModel* BasePlaylistFeature::trackModelForPlaylist(int playlistId) {
+    Q_UNUSED(playlistId);
+    return m_pPlaylistTableModel;
 }
 
 void BasePlaylistFeature::renameItem(const QModelIndex& index) {
@@ -331,6 +337,12 @@ void BasePlaylistFeature::slotDuplicatePlaylist() {
 
     if (newPlaylistId != kInvalidPlaylistId) {
         m_playlistDao.copyPlaylistTracks(oldPlaylistId, newPlaylistId);
+        // TangoQ: the copy keeps the tandas too.
+        TandaQueueState::copyListTandas(m_pLibrary->trackCollectionManager()
+                                                ->internalCollection()
+                                                ->database(),
+                oldPlaylistId,
+                newPlaylistId);
     }
 }
 

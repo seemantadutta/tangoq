@@ -14,15 +14,20 @@
 #include "library/autodj/wtandaview.h"
 
 class QAction;
-class AutoDJFeature;
 class QDragEnterEvent;
 class QDragMoveEvent;
 class QDropEvent;
 class QMenu;
+class TandaEditor;
 class TandaQueueModel;
+class TandaQueueState;
 enum class TandaType;
 
-/// Editing behavior for the Tango Auto DJ outline.
+/// Editing behavior for tandas: the Auto DJ queue and playlists.
+///
+/// It edits through the shown model's TandaEditor. A model without one, such
+/// as a History session, is shown read-only as WTandaView does, and a model
+/// without tandas is an ordinary track table.
 ///
 /// Virtual header rows are command targets only. Ordinary track rows continue
 /// through WTrackTableView and retain its loading, editing, drag/drop, and track
@@ -34,8 +39,7 @@ class WTandaQueueView final : public WTandaView {
     WTandaQueueView(QWidget* pParent,
             UserSettingsPointer pConfig,
             Library* pLibrary,
-            double backgroundColorOpacity,
-            AutoDJFeature* pAutoDJFeature);
+            double backgroundColorOpacity);
 
   protected:
     void mouseMoveEvent(QMouseEvent* pEvent) override;
@@ -56,6 +60,16 @@ class WTandaQueueView final : public WTandaView {
             WTrackMenu* pTrackMenu, const QModelIndexList& indices) override;
 
   private:
+    /// What edits the shown tandas, or null when they cannot be edited.
+    TandaEditor* editor() const;
+    TandaQueueState* tandaState() const;
+    /// Whether tandas can be made or moved now: editable, not searched, and
+    /// not a locked playlist.
+    bool canEditTandaPositions() const;
+    bool isShownListLocked() const;
+    /// A playlist filtered by a search. Nothing moves there, by drag or by
+    /// keyboard: the rows shown are not where they are stored (2026-12-05).
+    bool isSearchedPlaylist() const;
     bool selectedRowsAreHeaders() const;
     QVector<int> selectedQueuePositions(bool* pAllLeaves = nullptr) const;
     bool canClassifySelection() const;
@@ -74,7 +88,6 @@ class WTandaQueueView final : public WTandaView {
     void renameContextTanda();
     void showError(const QString& message);
 
-    AutoDJFeature* const m_pAutoDJFeature;
     QUuid m_contextTandaId;
     QList<QAction*> m_classifyActions;
     QMenu* m_pChangeTandaTypeMenu;

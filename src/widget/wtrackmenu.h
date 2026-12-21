@@ -83,6 +83,8 @@ class WTrackMenu : public QMenu {
             WTrackMenu::Feature::FindOnWeb |
             WTrackMenu::Feature::SelectInLibrary};
 
+    static int visibleDeckCount(int configuredDecks);
+
     WTrackMenu(QWidget* parent,
             UserSettingsPointer pConfig,
             Library* pLibrary,
@@ -237,6 +239,9 @@ class WTrackMenu : public QMenu {
     // True when this menu is operating on the Auto DJ queue list (the only model
     // that shows cortina marks). Scopes the cortina toggle to that list.
     bool isCortinaList() const;
+    /// A playlist shown with its tandas. Tracks can be set as cortinas there,
+    /// but not as performances: those come on the day (decided 2026-12-05).
+    bool isPlaylistTandaList() const;
     bool selectionContainsPlayingTrack() const;
     // Group of the preview deck currently holding the selected track, empty if
     // none is. "Set start here" needs a playhead, and an unloaded track has none.
@@ -282,7 +287,6 @@ class WTrackMenu : public QMenu {
     // Submenus
     parented_ptr<QMenu> m_pLoadToMenu;
     parented_ptr<QMenu> m_pDeckMenu;
-    parented_ptr<QMenu> m_pSamplerMenu;
     parented_ptr<QMenu> m_pPlaylistMenu;
     parented_ptr<QMenu> m_pCrateMenu;
     parented_ptr<QMenu> m_pMetadataMenu;
@@ -402,7 +406,6 @@ class WTrackMenu : public QMenu {
     const UserSettingsPointer m_pConfig;
     Library* const m_pLibrary;
 
-    PollingControlProxy m_pNumSamplers;
     PollingControlProxy m_pNumDecks;
     PollingControlProxy m_pNumPreviewDecks;
 
@@ -425,6 +428,7 @@ class WTrackMenu : public QMenu {
 
     QString m_trackProperty;
     bool m_cortinaToggleAllowed{true};
+    QList<QAction*> m_hiddenDuringSearch;
 };
 
 Q_DECLARE_OPERATORS_FOR_FLAGS(WTrackMenu::Features)

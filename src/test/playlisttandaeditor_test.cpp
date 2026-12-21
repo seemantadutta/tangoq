@@ -1,0 +1,625 @@
+// TangoQ, a Mixxx fork purpose-built for Argentine Tango DJs.
+// Copyright © 2026 Seemanta Dutta (TangoQ).
+//
+// This file is part of TangoQ and is licensed under the GNU General Public
+// License, version 2 or later. TangoQ is based on Mixxx (Copyright © 2001-2026
+// the Mixxx Development Team); see the LICENSE file for the full text.
+
+#include "library/trackset/playlisttandaeditor.h"
+
+#include <gtest/gtest.h>
+
+#include <QSignalSpy>
+#include <QSqlQuery>
+
+#include "control/controlobject.h"
+#include "control/controlpotmeter.h"
+#include "library/autodj/cortinaregistry.h"
+#include "library/autodj/performanceregistry.h"
+#include "library/autodj/tandaqueuemodel.h"
+#include "library/autodj/tandaqueuestate.h"
+#include "library/dao/playlistdao.h"
+#include "library/dao/settingsdao.h"
+#include "library/librarytablemodel.h"
+#include "library/playlisttablemodel.h"
+#include "library/sidebarmodel.h"
+#include "library/trackcollection.h"
+#include "library/treeitem.h"
+#include "library/treeitemmodel.h"
+#include "mixer/playerinfo.h"
+#include "test/librarytest.h"
+#include "track/track.h"
+#include "widget/wtrackmenu.h"
+
+// Tandas in playlists, stage 1: a playlist keeps its own tandas in the
+// database and edits them as the queue does.
+
+namespace {
+
+const QString kMasterGroup = QStringLiteral("[Master]");
+const QString kAppGroup = QStringLiteral("[App]");
+
+} // namespace
+
+class PlaylistTandaEditorTest : public LibraryTest {
+  protected:
+    // PlaylistTableModel needs PlayerInfo, and PlayerInfo polls these
+    // controls (see TandaQueueDaoTest).
+    PlaylistTandaEditorTest()
+            : m_crossfader(ConfigKey(kMasterGroup, QStringLiteral("crossfader")),
+                      -1.0,
+                      1.0),
+              m_numDecks(ConfigKey(kAppGroup, QStringLiteral("num_decks"))),
+              m_numSamplers(ConfigKey(kAppGroup, QStringLiteral("num_samplers"))),
+              m_numPreviewDecks(
+                      ConfigKey(kAppGroup, QStringLiteral("num_preview_decks"))) {
+        m_numDecks.set(0.0);
+        PlayerInfo::create();
+    }
+    ~PlaylistTandaEditorTest() override {
+        PlayerInfo::destroy();
+    }
+
+    void SetUp() override {
+        m_a = addTrack(QStringLiteral("artist.mp3"));
+        m_b = addTrack(QStringLiteral("cover-test-jpg.mp3"));
+        m_c = addTrack(QStringLiteral("cover-test-png.mp3"));
+        m_d = addTrack(QStringLiteral("cover-test-vbr.mp3"));
+        ASSERT_TRUE(m_a.isValid() && m_b.isValid() && m_c.isValid() && m_d.isValid());
+    }
+
+    PlaylistDAO& dao() {
+        return internalCollection()->getPlaylistDAO();
+    }
+    QSqlDatabase db() {
+        return internalCollection()->database();
+    }
+
+    TrackId addTrack(const QString& name) {
+        TrackPointer pTrack = getOrAddTrackByLocation(
+                getTestDir().filePath(QStringLiteral("id3-test-data/") + name));
+        EXPECT_TRUE(pTrack);
+        return pTrack ? pTrack->getId() : TrackId();
+    }
+
+    int newPlaylist(const QString& name, const QList<TrackId>& tracks) {
+        const int id = dao().createPlaylist(name);
+        EXPECT_GT(id, 0);
+        EXPECT_TRUE(dao().appendTracksToPlaylist(tracks, id));
+        return id;
+    }
+
+    int tandaRowsOf(int playlistId) {
+        QSqlQuery query(db());
+        query.prepare(QStringLiteral(
+                "SELECT COUNT(*) FROM tangoq_list_tanda WHERE playlist_id = :id"));
+        query.bindValue(QStringLiteral(":id"), playlistId);
+        EXPECT_TRUE(query.exec());
+        return query.next() ? query.value(0).toInt() : -1;
+    }
+
+    TrackId m_a;
+    TrackId m_b;
+    TrackId m_c;
+    TrackId m_d;
+
+  private:
+    ControlPotmeter m_crossfader;
+    ControlObject m_numDecks;
+    ControlObject m_numSamplers;
+    ControlObject m_numPreviewDecks;
+};
+
+TEST_F(PlaylistTandaEditorTest, TandasAreSavedWithThePlaylistAndComeBack) {
+    const int playlist = newPlaylist(QStringLiteral("Di Sarli tandas"), {m_a, m_b, m_c, m_d});
+    QUuid id;
+    {
+        PlaylistTandaEditor editor(dao(), db());
+        editor.showPlaylist(playlist);
+        id = editor.makeTanda({2, 3, 4}, TandaType::Vals);
+        ASSERT_FALSE(id.isNull());
+        ASSERT_TRUE(editor.tandaState()->setName(id, QStringLiteral("Valses 1")));
+    }
+    EXPECT_EQ(1, tandaRowsOf(playlist));
+
+    // A new editor, as after a restart, finds it again.
+    PlaylistTandaEditor editor(dao(), db());
+    editor.showPlaylist(playlist);
+    const TandaSpan* pSpan = editor.tandaState()->spanById(id);
+    ASSERT_NE(nullptr, pSpan);
+    EXPECT_EQ(TandaType::Vals, pSpan->type);
+    EXPECT_EQ(QStringLiteral("Valses 1"), pSpan->name);
+    EXPECT_EQ(2, pSpan->anchorPosition);
+    EXPECT_EQ(QVector<TrackId>({m_b, m_c, m_d}), pSpan->members);
+}
+
+TEST_F(PlaylistTandaEditorTest, EachPlaylistKeepsItsOwnTandas) {
+    const int first = newPlaylist(QStringLiteral("First"), {m_a, m_b, m_c});
+    const int second = newPlaylist(QStringLiteral("Second"), {m_a, m_b, m_c});
+    PlaylistTandaEditor editor(dao(), db());
+    editor.showPlaylist(first);
+    ASSERT_FALSE(editor.makeTanda({1, 2, 3}, TandaType::Tango).isNull());
+
+    editor.showPlaylist(second);
+    EXPECT_TRUE(editor.tandaState()->spans().isEmpty());
+    EXPECT_EQ(0, tandaRowsOf(second));
+
+    editor.showPlaylist(first);
+    EXPECT_EQ(1, editor.tandaState()->spans().size());
+}
+
+TEST_F(PlaylistTandaEditorTest, AnyTandaMovesAsAWhole) {
+    // Nothing plays in a playlist, so no tanda is fixed.
+    const int playlist = newPlaylist(QStringLiteral("Move"), {m_a, m_b, m_c, m_d});
+    PlaylistTandaEditor editor(dao(), db());
+    editor.showPlaylist(playlist);
+    const QUuid id = editor.makeTanda({1, 2}, TandaType::Tango);
+    ASSERT_FALSE(id.isNull());
+
+    QString error;
+    ASSERT_TRUE(editor.moveTandaDown(id, &error)) << error.toStdString();
+    EXPECT_EQ(QVector<TrackId>({m_c, m_a, m_b, m_d}),
+            dao().getTrackIdsInPlaylistOrder(playlist));
+    const TandaSpan* pSpan = editor.tandaState()->spanById(id);
+    ASSERT_NE(nullptr, pSpan);
+    EXPECT_EQ(2, pSpan->anchorPosition);
+
+    ASSERT_TRUE(editor.moveTanda(id, 3, &error)) << error.toStdString();
+    EXPECT_EQ(QVector<TrackId>({m_c, m_d, m_a, m_b}),
+            dao().getTrackIdsInPlaylistOrder(playlist));
+    EXPECT_FALSE(editor.moveTandaDown(id, &error));
+    EXPECT_FALSE(error.isEmpty());
+}
+
+TEST_F(PlaylistTandaEditorTest, RemovingATrackBreaksUpItsTandaAsInTheQueue) {
+    const int playlist = newPlaylist(QStringLiteral("Remove"), {m_a, m_b, m_c, m_d});
+    PlaylistTandaEditor editor(dao(), db());
+    PlaylistTableModel model(nullptr, trackCollectionManager(), "playlist_tanda_remove");
+    model.selectPlaylist(playlist);
+    model.select();
+    model.setTandaQueueState(editor.tandaState());
+    editor.showPlaylist(playlist);
+    ASSERT_FALSE(editor.makeTanda({2, 3, 4}, TandaType::Tango).isNull());
+
+    model.removeTracks({model.index(2, 0)});
+    EXPECT_EQ(QVector<TrackId>({m_a, m_b, m_d}), dao().getTrackIdsInPlaylistOrder(playlist));
+    EXPECT_TRUE(editor.tandaState()->spans().isEmpty());
+    EXPECT_EQ(0, tandaRowsOf(playlist));
+}
+
+TEST_F(PlaylistTandaEditorTest, AddingTracksAtTheEndKeepsTheTandas) {
+    const int playlist = newPlaylist(QStringLiteral("Append"), {m_a, m_b});
+    PlaylistTandaEditor editor(dao(), db());
+    editor.showPlaylist(playlist);
+    const QUuid id = editor.makeTanda({1, 2}, TandaType::Milonga);
+    ASSERT_FALSE(id.isNull());
+
+    ASSERT_TRUE(dao().appendTracksToPlaylist({m_c, m_d}, playlist));
+    const TandaSpan* pSpan = editor.tandaState()->spanById(id);
+    ASSERT_NE(nullptr, pSpan);
+    EXPECT_EQ(QVector<TrackId>({m_a, m_b}), pSpan->members);
+}
+
+TEST_F(PlaylistTandaEditorTest, AnyNumberOfTracksMakesATanda) {
+    // No size limit and no checks (decided 2026-12-04): a playlist tanda can
+    // hold candidates the DJ picks from later.
+    const TrackId e = addTrack(QStringLiteral("empty.mp3"));
+    const TrackId f = addTrack(QStringLiteral("free_mode_garbage.mp3"));
+    const int playlist = newPlaylist(QStringLiteral("Big"), {m_a, m_b, m_c, m_d, e, f, m_a});
+    PlaylistTandaEditor editor(dao(), db());
+    editor.showPlaylist(playlist);
+    EXPECT_FALSE(editor.makeTanda({1, 2, 3, 4, 5, 6, 7}, TandaType::Tango).isNull());
+    PlaylistTandaEditor other(dao(), db());
+    const int single = newPlaylist(QStringLiteral("Single"), {m_a});
+    other.showPlaylist(single);
+    EXPECT_FALSE(other.makeTanda({1}, TandaType::Vals).isNull());
+}
+
+TEST_F(PlaylistTandaEditorTest, ALockedPlaylistKeepsItsTandas) {
+    const int playlist = newPlaylist(QStringLiteral("Locked"), {m_a, m_b, m_c});
+    PlaylistTandaEditor editor(dao(), db());
+    editor.showPlaylist(playlist);
+    const QUuid id = editor.makeTanda({1, 2}, TandaType::Tango);
+    ASSERT_FALSE(id.isNull());
+    ASSERT_TRUE(dao().setPlaylistLocked(playlist, true));
+
+    QString error;
+    EXPECT_TRUE(editor.makeTanda({3}, TandaType::Vals, &error).isNull());
+    EXPECT_FALSE(error.isEmpty());
+    EXPECT_FALSE(editor.ungroupTanda(id));
+    EXPECT_FALSE(editor.changeTandaType(id, TandaType::Vals));
+    EXPECT_FALSE(editor.moveTandaDown(id));
+    EXPECT_EQ(1, editor.tandaState()->spans().size());
+}
+
+TEST_F(PlaylistTandaEditorTest, DuplicatingCopiesTheTandas) {
+    const int original = newPlaylist(QStringLiteral("Original"), {m_a, m_b, m_c, m_d});
+    PlaylistTandaEditor editor(dao(), db());
+    editor.showPlaylist(original);
+    const QUuid id = editor.makeTanda({2, 3}, TandaType::Vals);
+    ASSERT_FALSE(id.isNull());
+    ASSERT_TRUE(editor.tandaState()->setName(id, QStringLiteral("Valses")));
+
+    const int copy = dao().createPlaylist(QStringLiteral("Copy"));
+    ASSERT_TRUE(dao().copyPlaylistTracks(original, copy));
+    ASSERT_TRUE(TandaQueueState::copyListTandas(db(), original, copy));
+
+    editor.showPlaylist(copy);
+    ASSERT_EQ(1, editor.tandaState()->spans().size());
+    const TandaSpan& span = editor.tandaState()->spans().first();
+    EXPECT_NE(id, span.id);
+    EXPECT_EQ(QStringLiteral("Valses"), span.name);
+    EXPECT_EQ(TandaType::Vals, span.type);
+    EXPECT_EQ(2, span.anchorPosition);
+
+    // Editing the copy leaves the original alone.
+    ASSERT_TRUE(editor.ungroupTanda(span.id));
+    editor.showPlaylist(original);
+    EXPECT_EQ(1, editor.tandaState()->spans().size());
+}
+
+TEST_F(PlaylistTandaEditorTest, DeletingAPlaylistRemovesItsTandas) {
+    const int playlist = newPlaylist(QStringLiteral("Delete"), {m_a, m_b});
+    {
+        PlaylistTandaEditor editor(dao(), db());
+        editor.showPlaylist(playlist);
+        ASSERT_FALSE(editor.makeTanda({1, 2}, TandaType::Tango).isNull());
+    }
+    ASSERT_EQ(1, tandaRowsOf(playlist));
+    dao().deletePlaylist(playlist);
+    EXPECT_EQ(0, tandaRowsOf(playlist));
+}
+
+TEST_F(PlaylistTandaEditorTest, APlaylistDoesNotUseUpTheQueueImport) {
+    // The queue takes its 1.0.3 tandas from the settings file once. Showing a
+    // playlist first must not mark that import as done.
+    const int playlist = newPlaylist(QStringLiteral("Before the queue"), {m_a});
+    PlaylistTandaEditor editor(dao(), db());
+    editor.showPlaylist(playlist);
+    EXPECT_NE(QStringLiteral("1"),
+            SettingsDAO(db()).getValue(QStringLiteral("tangoq.queue_tandas.imported")));
+}
+
+TEST_F(PlaylistTandaEditorTest, ThePlaylistViewIsEditableAndUnsorted) {
+    const int playlist = newPlaylist(QStringLiteral("View"), {m_a, m_b, m_c});
+    PlaylistTandaEditor editor(dao(), db());
+    PlaylistTableModel source(nullptr, trackCollectionManager(), "playlist_tanda_view");
+    source.selectPlaylist(playlist);
+    source.select();
+    TandaQueueModel model(&source, editor.tandaState());
+    model.setPlaylistMode(true);
+    model.setEditor(&editor);
+    editor.showPlaylist(playlist);
+    ASSERT_FALSE(editor.makeTanda({2, 3}, TandaType::Tango).isNull());
+
+    EXPECT_EQ(&editor, model.editor());
+    EXPECT_TRUE(model.canEditTandaPositions());
+    EXPECT_FALSE(model.hasCapabilities(TrackModel::Capability::Sorting));
+    for (int column = 0; column < model.columnCount(); ++column) {
+        EXPECT_FALSE(model.isColumnSortable(column));
+    }
+}
+
+namespace {
+
+bool anyProblem(TandaQueueModel& model) {
+    for (int row = 0; row < model.rowCount(); ++row) {
+        for (int column = 0; column < model.columnCount(); ++column) {
+            if (model.data(model.index(row, column), TandaQueueModel::ProblemRole).toBool()) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+TEST_F(PlaylistTandaEditorTest, TandasNextToEachOtherAreFineInAPlaylist) {
+    // A playlist of tandas is a collection: no cortina between its tandas is
+    // normal there, unlike in the queue (decided 2026-12-05).
+    const int playlist = newPlaylist(QStringLiteral("Collection"), {m_a, m_b, m_c, m_d});
+    PlaylistTandaEditor editor(dao(), db());
+    PlaylistTableModel source(nullptr, trackCollectionManager(), "playlist_tanda_adjacent");
+    source.selectPlaylist(playlist);
+    source.select();
+    TandaQueueModel model(&source, editor.tandaState());
+    model.setPlaylistMode(true);
+    model.setEditor(&editor);
+    editor.showPlaylist(playlist);
+    ASSERT_FALSE(editor.makeTanda({1, 2}, TandaType::Tango).isNull());
+    ASSERT_FALSE(editor.makeTanda({3, 4}, TandaType::Vals).isNull());
+    EXPECT_FALSE(anyProblem(model));
+}
+
+TEST_F(PlaylistTandaEditorTest, ACortinaInsideAPlaylistTandaIsFlagged) {
+    const int playlist = newPlaylist(QStringLiteral("Mistake"), {m_a, m_b, m_c});
+    PlaylistTandaEditor editor(dao(), db());
+    PlaylistTableModel source(nullptr, trackCollectionManager(), "playlist_tanda_mistake");
+    source.selectPlaylist(playlist);
+    source.select();
+    TandaQueueModel model(&source, editor.tandaState());
+    model.setPlaylistMode(true);
+    model.setEditor(&editor);
+    editor.showPlaylist(playlist);
+    const QUuid id = editor.makeTanda({1, 2, 3}, TandaType::Tango);
+    ASSERT_FALSE(id.isNull());
+    ASSERT_TRUE(editor.tandaState()->setCollapsed(id, false));
+    EXPECT_FALSE(anyProblem(model));
+
+    CortinaRegistry::instance().mark(m_b);
+    EXPECT_TRUE(anyProblem(model));
+    CortinaRegistry::instance().unmark(m_b);
+    EXPECT_FALSE(anyProblem(model));
+}
+
+TEST_F(PlaylistTandaEditorTest, APlaylistWithoutTandasIsNotChecked) {
+    const int playlist = newPlaylist(QStringLiteral("Cortinas"), {m_a, m_b});
+    PlaylistTandaEditor editor(dao(), db());
+    PlaylistTableModel source(nullptr, trackCollectionManager(), "playlist_tanda_plain");
+    source.selectPlaylist(playlist);
+    source.select();
+    TandaQueueModel model(&source, editor.tandaState());
+    model.setPlaylistMode(true);
+    model.setEditor(&editor);
+    editor.showPlaylist(playlist);
+    // Two cortinas in a row would be flagged in the queue.
+    CortinaRegistry::instance().mark(m_a);
+    CortinaRegistry::instance().mark(m_b);
+    EXPECT_FALSE(anyProblem(model));
+    CortinaRegistry::instance().unmark(m_a);
+    CortinaRegistry::instance().unmark(m_b);
+}
+
+TEST_F(PlaylistTandaEditorTest, ThePreviewColumnDoesNotSortTracks) {
+    // Stock Mixxx shuffles Tracks when the Preview header is clicked; TangoQ
+    // does not (decided 2026-12-05). Other columns still sort.
+    LibraryTableModel tracks(nullptr, trackCollectionManager(), "preview_sort_test");
+    const int preview = tracks.fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_PREVIEW);
+    ASSERT_GE(preview, 0);
+    EXPECT_EQ(TrackModel::SortColumnId::Invalid, tracks.sortColumnIdFromColumnIndex(preview));
+    EXPECT_NE(TrackModel::SortColumnId::Invalid,
+            tracks.sortColumnIdFromColumnIndex(
+                    tracks.fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_ARTIST)));
+}
+
+TEST_F(PlaylistTandaEditorTest, LoadMenuOffersOnlyDeckAndPreview) {
+    ControlObject::set(ConfigKey(kAppGroup, QStringLiteral("num_preview_decks")), 1.0);
+    ControlObject::set(ConfigKey(kAppGroup, QStringLiteral("num_samplers")), 4.0);
+    WTrackMenu menu(nullptr, config(), nullptr, WTrackMenu::Feature::LoadTo);
+    const auto actions = menu.actions();
+    for (const auto* pAction : actions) {
+        if (auto* pLoad = pAction->menu()) {
+            const auto destinations = pLoad->actions();
+            ASSERT_EQ(2, destinations.size());
+            EXPECT_EQ(WTrackMenu::tr("Deck"), destinations.first()->text());
+            EXPECT_EQ(WTrackMenu::tr("Preview Deck"), destinations.last()->text());
+            return;
+        }
+    }
+    FAIL() << "Missing Load to menu";
+}
+
+TEST_F(PlaylistTandaEditorTest, LoadMenuFollowsVisibleDecks) {
+    ControlObject showFour(ConfigKey(QStringLiteral("[Skin]"), QStringLiteral("show_4decks")));
+    showFour.set(0);
+    EXPECT_EQ(2, WTrackMenu::visibleDeckCount(4));
+    EXPECT_EQ(1, WTrackMenu::visibleDeckCount(1));
+    showFour.set(1);
+    EXPECT_EQ(4, WTrackMenu::visibleDeckCount(4));
+    EXPECT_EQ(2, WTrackMenu::visibleDeckCount(2));
+}
+
+TEST_F(PlaylistTandaEditorTest, SearchIndicatorFollowsEachPlaylist) {
+    const int first = newPlaylist(QStringLiteral("First"), {m_a});
+    const int second = newPlaylist(QStringLiteral("Second"), {m_b});
+    PlaylistTableModel source(nullptr, trackCollectionManager(), "playlist_indicator");
+    source.selectPlaylist(first);
+    QSignalSpy changed(&source, &PlaylistTableModel::playlistSearchChanged);
+    source.search(QStringLiteral("tango"));
+    EXPECT_EQ(1, changed.size());
+    EXPECT_EQ(QStringLiteral("tango"), source.searchForPlaylist(first));
+    source.selectPlaylist(second);
+    source.search(QStringLiteral("milonga"));
+    EXPECT_EQ(QStringLiteral("tango"), source.searchForPlaylist(first));
+    EXPECT_EQ(QStringLiteral("milonga"), source.searchForPlaylist(second));
+    source.selectPlaylist(first);
+    source.search(QStringLiteral("  "));
+    EXPECT_TRUE(source.searchForPlaylist(first).isEmpty());
+    EXPECT_EQ(QStringLiteral("milonga"), source.searchForPlaylist(second));
+    EXPECT_EQ(3, changed.size());
+}
+
+TEST_F(PlaylistTandaEditorTest, SidebarShowsSearchWithoutChangingPlaylistName) {
+    TreeItemModel items;
+    const QString name = QStringLiteral("NNN");
+    items.getRootItem()->insertChild(0, std::make_unique<TreeItem>(name, 42));
+    const auto child = items.index(0, 0);
+    TreeItem* item = items.getItem(child);
+    SidebarModel sidebar;
+    const auto index = sidebar.translateChildIndex(child);
+    ASSERT_TRUE(index.isValid());
+    item->setSearchText(QStringLiteral("genre:tango"));
+    EXPECT_TRUE(index.data().toString().contains(QStringLiteral("\U0001F50D")));
+    EXPECT_TRUE(index.data(Qt::ToolTipRole).toString().contains(QStringLiteral("genre:tango")));
+    EXPECT_EQ(name, item->getLabel());
+    item->setSearchText(QString());
+    EXPECT_EQ(name, index.data().toString());
+    EXPECT_EQ(name, index.data(Qt::ToolTipRole).toString());
+}
+
+TEST_F(PlaylistTandaEditorTest, ASearchedPlaylistShowsTandasButDoesNotMoveThem) {
+    const int playlist = newPlaylist(QStringLiteral("Search"), {m_a, m_b, m_c, m_d});
+    PlaylistTandaEditor editor(dao(), db());
+    PlaylistTableModel source(nullptr, trackCollectionManager(), "playlist_tanda_search");
+    source.selectPlaylist(playlist);
+    source.select();
+    TandaQueueModel model(&source, editor.tandaState());
+    model.setPlaylistMode(true);
+    model.setEditor(&editor);
+    editor.showPlaylist(playlist);
+    const QUuid id = editor.makeTanda({3, 4}, TandaType::Vals);
+    ASSERT_FALSE(id.isNull());
+    ASSERT_TRUE(editor.tandaState()->setCollapsed(id, false));
+
+    // A search that matches nothing in the first two rows' files is not
+    // needed: any search switches to placing rows by position.
+    EXPECT_TRUE(model.hasCapabilities(TrackModel::Capability::Reorder));
+    model.search(QStringLiteral("cover"));
+    EXPECT_FALSE(model.canEditTandaPositions());
+    // Nothing moves in a searched playlist, by drag or keyboard (2026-12-05).
+    EXPECT_FALSE(model.hasCapabilities(TrackModel::Capability::Reorder));
+    EXPECT_FALSE(model.hasCapabilities(TrackModel::Capability::ReceiveDrops));
+    QModelIndex header;
+    for (int row = 0; row < model.rowCount(); ++row) {
+        if (model.isHeaderRow(row)) {
+            EXPECT_FALSE(header.isValid());
+            EXPECT_EQ(id, model.tandaIdForRow(row));
+            header = model.index(row, 0);
+        }
+    }
+    ASSERT_TRUE(header.isValid());
+    EXPECT_FALSE(header.data(TandaQueueModel::DisclosureActionRole).isValid());
+    model.removeTracks({header});
+    ASSERT_EQ(QVector<TrackId>({m_a, m_b, m_c, m_d}),
+            dao().getTrackIdsInPlaylistOrder(playlist));
+    model.cutTracks({header});
+    EXPECT_EQ(QVector<TrackId>({m_a, m_b, m_c, m_d}),
+            dao().getTrackIdsInPlaylistOrder(playlist));
+
+    model.search(QString());
+    ASSERT_TRUE(model.isHeaderRow(2));
+    EXPECT_TRUE(model.index(2, 0).data(TandaQueueModel::DisclosureActionRole).isValid());
+    EXPECT_TRUE(model.canEditTandaPositions());
+    EXPECT_TRUE(model.hasCapabilities(TrackModel::Capability::Reorder));
+}
+
+TEST_F(PlaylistTandaEditorTest, SearchAllowsCopiesAndIncomingAppendsButNoEdits) {
+    const int playlist = newPlaylist(QStringLiteral("Filtered"), {m_a, m_b, m_c});
+    PlaylistTableModel source(nullptr, trackCollectionManager(), "playlist_filtered");
+    source.selectPlaylist(playlist);
+    source.select();
+    PlaylistTandaEditor editor(dao(), db());
+    editor.showPlaylist(playlist);
+    TandaQueueModel model(&source, editor.tandaState());
+    model.setPlaylistMode(true);
+    model.setEditor(&editor);
+    const QUuid id = editor.makeTanda({2, 3}, TandaType::Vals);
+    ASSERT_FALSE(id.isNull());
+
+    model.search(QStringLiteral("cover"));
+    EXPECT_TRUE(model.isLocked());
+    EXPECT_TRUE(model.hasCapabilities(TrackModel::Capability::Locked));
+    EXPECT_EQ(nullptr, model.editor());
+    EXPECT_TRUE(model.hasCapabilities(TrackModel::Capability::AddToTrackSet |
+            TrackModel::Capability::AddToAutoDJ | TrackModel::Capability::LoadToDeck |
+            TrackModel::Capability::LoadToPreviewDeck));
+    EXPECT_FALSE(model.renameTandaFromDisplayText(id, QStringLiteral("Changed")));
+    const QModelIndex track = model.index(model.rowCount() - 1, 0);
+    ASSERT_TRUE(track.isValid());
+    ASSERT_FALSE(model.isHeaderRow(track.row()));
+    EXPECT_FALSE(model.canMoveVisibleRow(track.row()));
+    model.removeTracks({track});
+    ASSERT_EQ(QVector<TrackId>({m_a, m_b, m_c}), dao().getTrackIdsInPlaylistOrder(playlist));
+    model.cutTracks({track});
+    model.moveTrack(track, model.index(0, 0));
+    EXPECT_EQ(QVector<TrackId>({m_a, m_b, m_c}), dao().getTrackIdsInPlaylistOrder(playlist));
+
+    model.search(QString());
+    EXPECT_FALSE(model.isLocked());
+    EXPECT_EQ(&editor, model.editor());
+    EXPECT_TRUE(model.renameTandaFromDisplayText(id, QStringLiteral("Changed")));
+}
+
+TEST_F(PlaylistTandaEditorTest, PlaylistMarksBothCopiesUntilOneIsRemoved) {
+    const int playlist = newPlaylist(QStringLiteral("Repeats"), {m_a, m_b, m_a});
+    PlaylistTableModel source(nullptr, trackCollectionManager(), "playlist_repeats");
+    source.enablePlaylistMarks();
+    source.selectPlaylist(playlist);
+    source.select();
+    ASSERT_EQ(3, source.rowCount());
+    const QColor duplicate(0xff, 0xaa, 0x33);
+    const auto color = [&source](int row) {
+        return source.index(row, 0).data(Qt::ForegroundRole).value<QColor>();
+    };
+    EXPECT_EQ(duplicate, color(0));
+    EXPECT_NE(duplicate, color(1));
+    EXPECT_EQ(duplicate, color(2));
+    CortinaRegistry::instance().mark(m_a);
+    EXPECT_NE(duplicate, color(0));
+    EXPECT_NE(duplicate, color(2));
+    CortinaRegistry::instance().unmark(m_a);
+    EXPECT_EQ(duplicate, color(0));
+    source.removeTracks({source.index(2, 0)});
+    source.select();
+    ASSERT_EQ(2, source.rowCount());
+    EXPECT_NE(duplicate, color(0));
+}
+
+TEST_F(PlaylistTandaEditorTest, HistoryStaysReadOnly) {
+    const int playlist = newPlaylist(QStringLiteral("History-like"), {m_a, m_b});
+    PlaylistTableModel source(nullptr, trackCollectionManager(), "playlist_tanda_history");
+    source.selectPlaylist(playlist);
+    source.select();
+    PlaylistTandaEditor editor(dao(), db());
+    TandaQueueModel model(&source, editor.tandaState());
+    model.setEditor(&editor);
+    model.setReadOnly(true);
+    EXPECT_EQ(nullptr, model.editor());
+    EXPECT_FALSE(model.canEditTandaPositions());
+}
+
+// A performance mark is a queue matter (2026-12-06): a playlist shows the
+// cortina marks only.
+TEST_F(PlaylistTandaEditorTest, APlaylistShowsCortinasButNotPerformances) {
+    const int playlist = newPlaylist(QStringLiteral("Marks"), {m_a, m_b, m_c});
+    PlaylistTableModel source(nullptr, trackCollectionManager(), "playlist_tanda_marks");
+    source.selectPlaylist(playlist);
+    source.select();
+    PlaylistTandaEditor editor(dao(), db());
+    editor.showPlaylist(playlist);
+    TandaQueueModel model(&source, editor.tandaState());
+    model.setEditor(&editor);
+    model.setPlaylistMode(true);
+    CortinaRegistry::instance().mark(m_a);
+    PerformanceRegistry::instance().mark(m_b);
+    // The type column is the one where the cortina shows its "c".
+    int column = -1;
+    for (int candidate = 0; candidate < model.columnCount(); ++candidate) {
+        if (model.index(0, candidate).data(Qt::DisplayRole).toString() ==
+                QStringLiteral("c")) {
+            column = candidate;
+            break;
+        }
+    }
+    ASSERT_GE(column, 0);
+    const QString first = model.index(0, column).data(Qt::DisplayRole).toString();
+    const QString second = model.index(1, column).data(Qt::DisplayRole).toString();
+    const QVariant secondBackground = model.index(1, column).data(Qt::BackgroundRole);
+    CortinaRegistry::instance().unmark(m_a);
+    PerformanceRegistry::instance().unmark(m_b);
+    EXPECT_EQ(QStringLiteral("c"), first);
+    EXPECT_TRUE(second.isEmpty());
+    EXPECT_FALSE(secondBackground.isValid());
+}
+
+// Cortinas next to each other are normal in a playlist too, e.g. a playlist
+// of cortinas next to a tanda (decided 2026-12-06).
+TEST_F(PlaylistTandaEditorTest, CortinasNextToEachOtherAreFineInAPlaylist) {
+    const int playlist = newPlaylist(QStringLiteral("Cortinas"), {m_a, m_b, m_c, m_d});
+    PlaylistTandaEditor editor(dao(), db());
+    PlaylistTableModel source(nullptr, trackCollectionManager(), "playlist_tanda_cortinas");
+    source.selectPlaylist(playlist);
+    source.select();
+    TandaQueueModel model(&source, editor.tandaState());
+    model.setPlaylistMode(true);
+    model.setEditor(&editor);
+    editor.showPlaylist(playlist);
+    ASSERT_FALSE(editor.makeTanda({1, 2}, TandaType::Tango).isNull());
+    CortinaRegistry::instance().mark(m_c);
+    CortinaRegistry::instance().mark(m_d);
+    const bool problem = anyProblem(model);
+    CortinaRegistry::instance().unmark(m_c);
+    CortinaRegistry::instance().unmark(m_d);
+    EXPECT_FALSE(problem);
+}

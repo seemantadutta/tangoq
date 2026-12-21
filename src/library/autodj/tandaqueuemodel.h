@@ -20,6 +20,7 @@ class AutoDJProcessor;
 struct TandaSpan;
 class TandaQueueState;
 class TandaColorPalette;
+class TandaEditor;
 
 /// Tango-only presentation adapter for the flat Auto DJ playlist.
 ///
@@ -152,6 +153,31 @@ class TandaQueueModel final : public QAbstractProxyModel, public TrackModel {
         return m_readOnly;
     }
 
+    /// Shows a playlist rather than the Auto DJ queue: no queue checks, no
+    /// sorting (it would break up the tandas), and the playlist's own column
+    /// layout. While a search hides rows, rows are placed by their stored
+    /// position, as in a read-only list.
+    void setPlaylistMode(bool playlistMode);
+    bool isPlaylistMode() const {
+        return m_playlistMode;
+    }
+
+    /// What edits this list's tandas; null for a list that cannot be edited.
+    void setEditor(TandaEditor* pEditor) {
+        m_pEditor = pEditor;
+    }
+    TandaEditor* editor() const {
+        return placesByPosition() ? nullptr : m_pEditor;
+    }
+    bool isSearching() const;
+    /// Only the filtered view is locked. Other lists can still append by id.
+    bool isSearchedPlaylist() const {
+        return m_playlistMode && isSearching();
+    }
+    /// Whether tandas can be made or moved by position right now: an editable
+    /// list that is not searched, so every row is shown where it is stored.
+    bool canEditTandaPositions() const;
+
     /// Whether this tanda is shown as one line. A search in a read-only list
     /// shows every tanda expanded, so that no match is hidden.
     bool isTandaCollapsed(const QUuid& id) const;
@@ -189,9 +215,12 @@ class TandaQueueModel final : public QAbstractProxyModel, public TrackModel {
     QString tandaTypeLabel(const QUuid& id) const;
     // Remaps the header-state key to a tango-specific one so the proxy's column
     // layout stays independent of the wrapped Auto DJ playlist model.
-    static QString mapModelSettingName(const QString& name);
+    QString mapModelSettingName(const QString& name) const;
     QString tandaProgressStates(const TandaSpan& span) const;
     bool isSearchingReadOnly() const;
+    /// Rows are placed by their stored position rather than by row number:
+    /// a read-only list, or a playlist while a search hides rows.
+    bool placesByPosition() const;
     bool showsCollapsed(const TandaSpan& span) const;
     // The one-based position in the list that a source row is stored with.
     int positionOfSourceRow(int sourceRow) const;
@@ -222,4 +251,6 @@ class TandaQueueModel final : public QAbstractProxyModel, public TrackModel {
     QVector<int> m_proxyRowBySourceRow;
     tandaqueuechecks::Result m_checks;
     bool m_readOnly{false};
+    bool m_playlistMode{false};
+    TandaEditor* m_pEditor{nullptr};
 };

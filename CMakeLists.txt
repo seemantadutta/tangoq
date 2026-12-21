@@ -960,6 +960,7 @@ add_library(mixxx-lib STATIC EXCLUDE_FROM_ALL
   src/library/autodj/autodjfeature.cpp
   src/library/autodj/autodjprocessor.cpp
   src/library/autodj/tandacolorpalette.cpp
+  src/library/autodj/tandaeditor.cpp
   src/library/autodj/tandaqueuemodel.cpp
   src/library/autodj/tandaqueuestate.cpp
   src/library/autodj/playedtandas.cpp
@@ -1077,6 +1078,7 @@ add_library(mixxx-lib STATIC EXCLUDE_FROM_ALL
   src/library/trackset/crate/cratestorage.cpp
   src/library/trackset/crate/cratetablemodel.cpp
   src/library/trackset/playlistfeature.cpp
+  src/library/trackset/playlisttandaeditor.cpp
   src/library/trackset/setlogfeature.cpp
   src/library/trackset/tracksettablemodel.cpp
   src/library/traktor/traktorfeature.cpp
@@ -2343,6 +2345,7 @@ if(BUILD_TESTING)
     src/test/tandaqueuestate_test.cpp
     src/test/taglibtest.cpp
     src/test/playedtandas_test.cpp
+    src/test/playlisttandaeditor_test.cpp
     src/test/browsefeature_test.cpp
     src/test/stareditor_test.cpp
     src/test/tangoplay_test.cpp

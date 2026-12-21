@@ -72,10 +72,6 @@ constexpr WTrackMenu::Features WTrackMenu::kDeckTrackMenuFeatures;
 namespace {
 const QString kAppGroup = QStringLiteral("[App]");
 
-const QString samplerTrString(int i) {
-    return QObject::tr("Sampler %1").arg(i);
-}
-
 const char* kOrigTrTextProperty = "origTrText";
 const char* kBpmScaleProperty = "bpmScale";
 
@@ -160,7 +156,6 @@ WTrackMenu::WTrackMenu(
           m_pTrackModel(trackModel),
           m_pConfig(pConfig),
           m_pLibrary(pLibrary),
-          m_pNumSamplers(kAppGroup, QStringLiteral("num_samplers")),
           m_pNumDecks(kAppGroup, QStringLiteral("num_decks")),
           m_pNumPreviewDecks(kAppGroup, QStringLiteral("num_preview_decks")),
           m_bPlaylistMenuLoaded(false),
@@ -176,6 +171,12 @@ WTrackMenu::WTrackMenu(
     createMenus();
     createActions();
     setupActions();
+    connect(this, &QMenu::aboutToHide, this, [this] {
+        for (auto* pAction : std::as_const(m_hiddenDuringSearch)) {
+            pAction->setVisible(true);
+        }
+        m_hiddenDuringSearch.clear();
+    });
 }
 
 WTrackMenu::~WTrackMenu() {
@@ -212,6 +213,20 @@ void WTrackMenu::popup(const QPoint& pos, QAction* at) {
     if (isEmpty()) {
         return;
     }
+    const auto* pModel = dynamic_cast<const TandaQueueModel*>(m_pTrackModel);
+    if (pModel && pModel->isSearchedPlaylist()) {
+        // This menu is reused when search clears. Hide edits only for this popup.
+        const auto menuActions = actions();
+        for (auto* pAction : menuActions) {
+            const auto* pMenu = pAction->menu();
+            if (!pAction->isVisible() || pAction == m_pAutoDJBottomAct.get() ||
+                    (pMenu && (pMenu == m_pPlaylistMenu.get() || pMenu == m_pLoadToMenu.get()))) {
+                continue;
+            }
+            m_hiddenDuringSearch.append(pAction);
+            pAction->setVisible(false);
+        }
+    }
     QMenu::popup(pos, at);
     emit trackMenuVisible(true);
 }
@@ -222,8 +237,6 @@ void WTrackMenu::createMenus() {
         m_pLoadToMenu->setTitle(tr("Load to"));
         m_pDeckMenu = make_parented<QMenu>(m_pLoadToMenu);
         m_pDeckMenu->setTitle(tr("Deck"));
-        m_pSamplerMenu = make_parented<QMenu>(m_pLoadToMenu);
-        m_pSamplerMenu->setTitle(tr("Sampler"));
     }
 
     if (featureIsEnabled(Feature::Playlist)) {
@@ -772,8 +785,6 @@ void WTrackMenu::setupActions() {
     if (featureIsEnabled(Feature::LoadTo)) {
         m_pLoadToMenu->addMenu(m_pDeckMenu);
 
-        m_pLoadToMenu->addMenu(m_pSamplerMenu);
-
         if (m_pNumPreviewDecks.get() > 0.0) {
             m_pLoadToMenu->addAction(m_pAddToPreviewDeck);
         }
@@ -1093,6 +1104,16 @@ CoverInfo WTrackMenu::getCoverInfoOfLastTrack() const {
     }
 }
 
+int WTrackMenu::visibleDeckCount(int configuredDecks) {
+    // The skin can hide the second pair while all four players still exist.
+    const ConfigKey showFour(QStringLiteral("[Skin]"), QStringLiteral("show_4decks"));
+    if (configuredDecks > 2 && ControlObject::exists(showFour) &&
+            ControlObject::get(showFour) == 0.0) {
+        return 2;
+    }
+    return configuredDecks;
+}
+
 void WTrackMenu::updateMenus() {
     if (isEmpty()) {
         return;
@@ -1139,7 +1160,7 @@ void WTrackMenu::updateMenus() {
                                        QStringLiteral("[AutoDJ]"),
                                        QStringLiteral("keep_queue"))) > 0.0;
         const bool containsPlayingTrack = selectionContainsPlayingTrack();
-        const bool show = tangoMode && isCortinaList() &&
+        const bool show = tangoMode && (isCortinaList() || isPlaylistTandaList()) &&
                 m_cortinaToggleAllowed &&
                 !containsPlayingTrack;
         m_pCortinaToggleAct->setVisible(show);
@@ -1315,7 +1336,7 @@ void WTrackMenu::updateMenus() {
 
     if (featureIsEnabled(Feature::LoadTo)) {
         // Enable menus only for single track
-        int iNumDecks = static_cast<int>(m_pNumDecks.get());
+        const int iNumDecks = visibleDeckCount(static_cast<int>(m_pNumDecks.get()));
         m_pDeckMenu->clear();
         m_pDeckMenu->setEnabled(singleTrackSelected);
         if (singleTrackSelected && iNumDecks > 0) {
@@ -1350,39 +1371,6 @@ void WTrackMenu::updateMenus() {
                 connect(pAction, &QAction::triggered, this, [this, deckGroup] {
                     loadSelectionToGroup(deckGroup);
                 });
-            }
-        }
-
-        int iNumSamplers = static_cast<int>(m_pNumSamplers.get());
-        const int maxSamplersPerMenu = 16;
-        m_pSamplerMenu->clear();
-        m_pSamplerMenu->setEnabled(singleTrackSelected);
-        if (singleTrackSelected && iNumSamplers > 0) {
-            QMenu* pMenu = m_pSamplerMenu;
-            int samplersInMenu = 0;
-            for (int i = 1; i <= iNumSamplers; ++i) {
-                if (samplersInMenu == maxSamplersPerMenu) {
-                    samplersInMenu = 0;
-                    int limit = iNumSamplers > i + 15 ? i + 15 : iNumSamplers;
-                    const QString label = samplerTrString(i) + QStringLiteral("- %1").arg(limit);
-                    pMenu = make_parented<QMenu>(label, m_pSamplerMenu);
-                    m_pSamplerMenu->addMenu(pMenu);
-                }
-                samplersInMenu++;
-                // PlayerManager::groupForSampler is 0-indexed.
-                QString samplerGroup = PlayerManager::groupForSampler(i - 1);
-                bool samplerPlaying = ControlObject::get(
-                                              ConfigKey(samplerGroup, "play")) > 0.0;
-                bool samplerEnabled = !samplerPlaying && singleTrackSelected;
-                auto pAction = make_parented<QAction>(samplerTrString(i), pMenu);
-                pAction->setEnabled(samplerEnabled);
-                pMenu->addAction(pAction);
-                connect(pAction,
-                        &QAction::triggered,
-                        this,
-                        [this, samplerGroup] {
-                            loadSelectionToGroup(samplerGroup);
-                        });
             }
         }
     }
@@ -1848,6 +1836,10 @@ void WTrackMenu::slotPopulatePlaylistMenu() {
     const QList<QPair<int, QString>> playlists =
             playlistDao.getPlaylists(PlaylistDAO::PLHT_NOT_HIDDEN);
 
+    const auto* pModel = dynamic_cast<const TandaQueueModel*>(m_pTrackModel);
+    const int filteredSource = pModel && pModel->isSearchedPlaylist()
+            ? pModel->playlistModel()->getPlaylist()
+            : -1;
     for (const auto& [id, name] : playlists) {
         // No leak because making the menu the parent means they will be
         // auto-deleted
@@ -1856,7 +1848,7 @@ void WTrackMenu::slotPopulatePlaylistMenu() {
                 mixxx::escapeTextPropertyWithoutShortcuts(name),
                 m_pPlaylistMenu);
         bool locked = playlistDao.isPlaylistLocked(plId);
-        pAction->setEnabled(!locked);
+        pAction->setEnabled(!locked && plId != filteredSource);
         m_pPlaylistMenu->addAction(pAction);
         connect(pAction,
                 &QAction::triggered,
@@ -3462,6 +3454,11 @@ bool WTrackMenu::isCortinaList() const {
     return pTableModel && pTableModel->showCortinaMarks();
 }
 
+bool WTrackMenu::isPlaylistTandaList() const {
+    const auto* pTandaModel = dynamic_cast<const TandaQueueModel*>(m_pTrackModel);
+    return pTandaModel && pTandaModel->isPlaylistMode() && !pTandaModel->isReadOnly();
+}
+
 void WTrackMenu::slotStartAtBeginning() {
     applyStartPointSeconds(0.0);
 }
@@ -3501,8 +3498,6 @@ bool WTrackMenu::featureIsEnabled(Feature flag) const {
     case Feature::LoadTo:
         return m_pTrackModel->hasCapabilities(
                        TrackModel::Capability::LoadToDeck) ||
-                m_pTrackModel->hasCapabilities(
-                        TrackModel::Capability::LoadToSampler) ||
                 m_pTrackModel->hasCapabilities(
                         TrackModel::Capability::LoadToPreviewDeck);
     case Feature::Playlist:

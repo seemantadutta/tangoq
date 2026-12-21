@@ -61,8 +61,7 @@ DlgAutoDJ::DlgAutoDJ(WLibrary* parent,
           m_pTrackTableView(new WTandaQueueView(this,
                   m_pConfig,
                   pLibrary,
-                  parent->getTrackTableBackgroundColorOpacity(),
-                  pAutoDJFeature)),
+                  parent->getTrackTableBackgroundColorOpacity())),
           m_bShowButtonText(parent->getShowButtonText()),
           m_pAutoDJTableModel(nullptr),
           m_pTandaQueueModel(nullptr),
@@ -128,6 +127,7 @@ DlgAutoDJ::DlgAutoDJ(WLibrary* parent,
             m_pAutoDJProcessor,
             this,
             TandaColorPalette::shared(m_pConfig));
+    m_pTandaQueueModel->setEditor(pAutoDJFeature);
     // The Tango cortina styling (blue + "[--CORTINA--]" prefix) belongs to the
     // Auto DJ list only, and only while Tango mode is on - refreshTangoModeUi()
     // keeps it in step from here on, so outside Tango the list is stock Mixxx.

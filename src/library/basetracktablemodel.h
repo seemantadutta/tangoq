@@ -83,6 +83,8 @@ class BaseTrackTableModel : public QAbstractTableModel, public TrackModel {
     // Enables the Tango Auto DJ styling (row colors + display-only title marks).
     // Only the Auto DJ model turns this on, so other track tables are unaffected.
     void setShowCortinaMarks(bool enable);
+    /// Show cortinas and duplicates without the queue's performance and pause marks.
+    void enablePlaylistMarks();
     // True only for the Auto DJ model (see setShowCortinaMarks). Used to scope the
     // cortina context-menu action to the Auto DJ list.
     bool showCortinaMarks() const {
@@ -349,6 +351,7 @@ class BaseTrackTableModel : public QAbstractTableModel, public TrackModel {
     /// Track ids that occur on more than one row, so every occurrence can be
     /// marked. Cortinas are excluded: repeating them is the point of a cortina.
     const QSet<TrackId>& duplicateTrackIds() const;
+    void observeDuplicateTrackIds();
     void invalidateDuplicateTrackIds();
 
     /// Follow the marks when rows shift under them. A queue edit renumbers rows,
@@ -397,6 +400,7 @@ class BaseTrackTableModel : public QAbstractTableModel, public TrackModel {
     TrackId m_nowPlayingTrackId;
     // When true, render Tango Auto DJ row colors and display-only title marks.
     bool m_showCortinaMarks = false;
+    bool m_showPlaylistMarks = false;
     QHash<QString, TrackPointer> m_tangoStartCueTracksByGroup;
 
     // Start-time mark shown in the title cell, memoized per track id. Computing
