@@ -256,6 +256,22 @@ bool AutoDJFeature::moveTanda(
     return m_pTandaQueueState->applyWholeTandaMove(id, newAnchorPosition);
 }
 
+bool AutoDJFeature::insertTracks(
+        const QVector<TrackId>& tracks, int oneBasedPosition, QString* pError) {
+    const QList<TrackId> trackIds(tracks.cbegin(), tracks.cend());
+    const int added = m_playlistDao.insertTracksIntoPlaylist(
+            trackIds, m_iAutoDJPlaylistId, oneBasedPosition);
+    m_pTandaQueueState->reconcileQueue(
+            m_playlistDao.getTrackIdsInPlaylistOrder(m_iAutoDJPlaylistId));
+    if (added != trackIds.size()) {
+        if (pError) {
+            *pError = tr("The tanda could not be added to the queue.");
+        }
+        return false;
+    }
+    return true;
+}
+
 // static
 QString AutoDJFeature::playingTrackIsFixedMessage() {
     return tr(
@@ -522,6 +538,10 @@ bool AutoDJFeature::dropAccept(const QList<QUrl>& urls, QObject* pSource) {
 
     // Return whether appendTracksToPlaylist succeeded.
     return m_playlistDao.appendTracksToPlaylist(trackIds, m_iAutoDJPlaylistId);
+}
+
+bool AutoDJFeature::dropTandas(const QByteArray& encodedTandas) {
+    return !addTandas(decodeTandas(encodedTandas), 0).isEmpty();
 }
 
 bool AutoDJFeature::dragMoveAccept(const QUrl& url) {

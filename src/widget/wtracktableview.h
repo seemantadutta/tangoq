@@ -170,6 +170,9 @@ class WTrackTableView : public WLibraryTableView {
     WTrackMenu* trackMenu() const {
         return m_pTrackMenu.get();
     }
+    Library* library() const {
+        return m_pLibrary;
+    }
 
   private:
     void addToAutoDJ(PlaylistDAO::AutoDJSendLoc loc);

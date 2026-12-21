@@ -46,6 +46,11 @@ class PlaylistTandaEditor : public QObject, public TandaEditor {
             int newAnchorPosition,
             QString* pError = nullptr) override;
 
+  protected:
+    bool insertTracks(const QVector<TrackId>& tracks,
+            int oneBasedPosition,
+            QString* pError) override;
+
   private:
     void reconcile(const QSet<int>& playlistIds);
     bool refuseIfLocked(QString* pError) const;

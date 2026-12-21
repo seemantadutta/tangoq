@@ -818,6 +818,10 @@ bool TandaQueueModel::canEditTandaPositions() const {
     return editor() && !placesByPosition();
 }
 
+bool TandaQueueModel::canAddTandaToQueue() const {
+    return m_readOnly || m_playlistMode;
+}
+
 bool TandaQueueModel::placesByPosition() const {
     return m_readOnly || isSearchedPlaylist();
 }

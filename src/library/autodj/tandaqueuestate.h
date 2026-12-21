@@ -91,6 +91,7 @@ class TandaQueueState : public QObject {
     bool applyWholeTandaMove(const QUuid& id, int newAnchorPosition);
 
     static QString typeToString(TandaType type);
+    static bool typeFromString(const QString& value, TandaType* pType);
 
     /// Copies the tandas of one playlist to another that holds the same tracks
     /// in the same order, e.g. a duplicated playlist. Each copy gets a new id.
@@ -112,7 +113,6 @@ class TandaQueueState : public QObject {
             int firstLength,
             int secondStart,
             int secondLength);
-    static bool typeFromString(const QString& value, TandaType* pType);
 
     bool usesDatabase() const;
     QVector<TandaSpan> readSettings() const;

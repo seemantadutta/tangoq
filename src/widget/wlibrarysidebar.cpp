@@ -6,6 +6,7 @@
 #include <QtDebug>
 
 #include "control/controlproxy.h"
+#include "library/autodj/tandaeditor.h"
 #include "library/sidebarmodel.h"
 #include "moc_wlibrarysidebar.cpp"
 #include "util/defs.h"
@@ -191,6 +192,14 @@ void WLibrarySidebar::dropEvent(QDropEvent * event) {
 #endif
 
                 QModelIndex destIndex = indexAt(pos);
+                // TangoQ: a dragged tanda header lands as a tanda where the
+                // item takes tandas (a playlist, the queue), else as tracks.
+                if (event->mimeData()->hasFormat(TandaEditor::kTandaMimeType) &&
+                        sidebarModel->dropTandas(destIndex,
+                                event->mimeData()->data(TandaEditor::kTandaMimeType))) {
+                    event->acceptProposedAction();
+                    return;
+                }
                 // event->source() will return NULL if something is dropped from
                 // a different application
                 const QList<QUrl> urls = event->mimeData()->urls();

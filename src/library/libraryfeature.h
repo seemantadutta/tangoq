@@ -58,6 +58,18 @@ class LibraryFeature : public QObject {
         Q_UNUSED(pSource);
         return false;
     }
+    /// TangoQ: tandas dropped on this feature's or a child's sidebar item, as
+    /// TandaEditor::encodeTandas() makes them. False lets the drop fall back
+    /// to their tracks.
+    virtual bool dropTandas(const QByteArray& encodedTandas) {
+        Q_UNUSED(encodedTandas);
+        return false;
+    }
+    virtual bool dropTandasOnChild(const QModelIndex& index, const QByteArray& encodedTandas) {
+        Q_UNUSED(index);
+        Q_UNUSED(encodedTandas);
+        return false;
+    }
     virtual bool dragMoveAccept(const QUrl& url) {
         Q_UNUSED(url);
         return false;

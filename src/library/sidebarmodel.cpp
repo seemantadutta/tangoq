@@ -443,6 +443,18 @@ bool SidebarModel::dropAccept(const QModelIndex& index, const QList<QUrl>& urls,
     return result;
 }
 
+bool SidebarModel::dropTandas(const QModelIndex& index, const QByteArray& encodedTandas) {
+    if (!index.isValid()) {
+        return false;
+    }
+    if (index.internalPointer() == this) {
+        return m_sFeatures[index.row()]->dropTandas(encodedTandas);
+    }
+    TreeItem* pTreeItem = static_cast<TreeItem*>(index.internalPointer());
+    return pTreeItem && pTreeItem->feature() &&
+            pTreeItem->feature()->dropTandasOnChild(index, encodedTandas);
+}
+
 bool SidebarModel::hasTrackTable(const QModelIndex& index) const {
     if (index.internalPointer() == this) {
         return m_sFeatures[index.row()]->hasTrackTable();

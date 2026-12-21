@@ -33,6 +33,7 @@
 #include "library/autodj/tandaeditor.h"
 #include "library/autodj/tandaqueuemodel.h"
 #include "library/autodj/tandaqueuestate.h"
+#include "library/library.h"
 #include "library/playlisttablemodel.h"
 #include "moc_wtandaqueueview.cpp"
 #include "track/track.h"
@@ -196,21 +197,18 @@ void WTandaQueueView::mouseMoveEvent(QMouseEvent* pEvent) {
         pEvent->accept();
         return;
     }
+    if (tandaModel() && !m_pressedHeaderTandaId.isNull() &&
+            pEvent->buttons() == Qt::LeftButton &&
+            DragAndDropHelper::mouseMoveInitiatesDrag(pEvent)) {
+        // Also from History or a locked playlist: there the tanda is only
+        // copied out.
+        startTandaDrag(m_pressedHeaderTandaId);
+        pEvent->accept();
+        return;
+    }
     if (!canEditTandaPositions()) {
         // Read-only (History), locked or searched: a header does not drag.
         WTandaView::mouseMoveEvent(pEvent);
-        return;
-    }
-    if (!m_pressedHeaderTandaId.isNull() &&
-            pEvent->buttons() == Qt::LeftButton &&
-            DragAndDropHelper::mouseMoveInitiatesDrag(pEvent)) {
-        auto* pDrag = new QDrag(this);
-        auto* pMimeData = new QMimeData;
-        pMimeData->setData(kTandaHeaderMimeType,
-                m_pressedHeaderTandaId.toString(QUuid::WithoutBraces).toUtf8());
-        pDrag->setMimeData(pMimeData);
-        pDrag->exec(Qt::MoveAction);
-        pEvent->accept();
         return;
     }
     // Skip WTandaView on purpose: it stops a pressed header from dragging,
@@ -229,6 +227,11 @@ void WTandaQueueView::dragEnterEvent(QDragEnterEvent* pEvent) {
         pEvent->acceptProposedAction();
         return;
     }
+    if (acceptsTandasFrom(pEvent)) {
+        pEvent->setDropAction(Qt::CopyAction);
+        pEvent->accept();
+        return;
+    }
     WTandaView::dragEnterEvent(pEvent);
 }
 
@@ -242,12 +245,35 @@ void WTandaQueueView::dragMoveEvent(QDragMoveEvent* pEvent) {
         pEvent->acceptProposedAction();
         return;
     }
+    if (acceptsTandasFrom(pEvent)) {
+        pEvent->setDropAction(Qt::CopyAction);
+        pEvent->accept();
+        return;
+    }
     WTandaView::dragMoveEvent(pEvent);
 }
 
 void WTandaQueueView::dropEvent(QDropEvent* pEvent) {
     if (isSearchedPlaylist()) {
         pEvent->ignore();
+        return;
+    }
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    const QPoint dropPoint = pEvent->position().toPoint();
+#else
+    const QPoint dropPoint = pEvent->pos();
+#endif
+    if (acceptsTandasFrom(pEvent)) {
+        // A tanda from another list arrives as a tanda, where it is dropped.
+        QString error;
+        const QVector<TandaEditor::TandaCopy> tandas = TandaEditor::decodeTandas(
+                pEvent->mimeData()->data(TandaEditor::kTandaMimeType));
+        if (editor()->addTandas(tandas, dropPosition(dropPoint), &error).isEmpty() &&
+                !error.isEmpty()) {
+            showError(error);
+        }
+        pEvent->setDropAction(Qt::CopyAction);
+        pEvent->accept();
         return;
     }
     const QUuid id = tandaIdFromMimeData(pEvent->mimeData());
@@ -261,12 +287,7 @@ void WTandaQueueView::dropEvent(QDropEvent* pEvent) {
         return;
     }
 
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-    const QPoint position = pEvent->position().toPoint();
-#else
-    const QPoint position = pEvent->pos();
-#endif
-    const int destination = destinationAnchorForDrop(position, id);
+    const int destination = destinationAnchorForDrop(dropPoint, id);
     if (destination <= 0) {
         pEvent->ignore();
         return;
@@ -654,16 +675,27 @@ int WTandaQueueView::destinationAnchorForDrop(
     }
     const int queueSize = static_cast<int>(pState->queueSnapshot().size());
     const int length = pSpan->members.size();
+    const int dropAt = dropPosition(position);
+    return dropAt > queueSize ? queueSize - length + 1 : dropAt;
+}
+
+int WTandaQueueView::dropPosition(const QPoint& position) const {
+    TandaQueueModel* pModel = tandaModel();
+    const TandaQueueState* pState = tandaState();
+    if (!pModel || !pState) {
+        return -1;
+    }
+    const int end = static_cast<int>(pState->queueSnapshot().size()) + 1;
     int row = rowAt(position.y());
     if (row < 0) {
-        return queueSize - length + 1;
+        return end;
     }
     const int height = rowHeight(row);
     if (height > 0 && position.y() > rowViewportPosition(row) + height / 2) {
         ++row;
     }
     if (row >= pModel->rowCount()) {
-        return queueSize - length + 1;
+        return end;
     }
     if (pModel->isHeaderRow(row)) {
         const TandaSpan* pTarget = pState->spanById(pModel->tandaIdForRow(row));
@@ -671,6 +703,76 @@ int WTandaQueueView::destinationAnchorForDrop(
     }
     const int sourceRow = pModel->sourceRowForVisibleRow(row);
     return sourceRow >= 0 ? sourceRow + 1 : -1;
+}
+
+bool WTandaQueueView::acceptsTandasFrom(const QDropEvent* pEvent) const {
+    return pEvent->source() != this && pEvent->mimeData() &&
+            pEvent->mimeData()->hasFormat(TandaEditor::kTandaMimeType) &&
+            editor() && !isShownListLocked() && !isSearchedPlaylist();
+}
+
+QVector<QUuid> WTandaQueueView::selectedTandaIdsWith(const QUuid& id) const {
+    QVector<QUuid> ids;
+    TandaQueueModel* pModel = tandaModel();
+    if (pModel && selectionModel()) {
+        QList<int> rows;
+        const QModelIndexList selected = selectionModel()->selectedRows();
+        for (const QModelIndex& index : selected) {
+            if (pModel->isHeaderRow(index.row())) {
+                rows.append(index.row());
+            }
+        }
+        std::sort(rows.begin(), rows.end());
+        for (int row : std::as_const(rows)) {
+            ids.append(pModel->tandaIdForRow(row));
+        }
+    }
+    if (!ids.contains(id)) {
+        ids = {id};
+    }
+    return ids;
+}
+
+QVector<TandaEditor::TandaCopy> WTandaQueueView::tandaCopiesFor(const QUuid& id) const {
+    QVector<TandaEditor::TandaCopy> copies;
+    TandaQueueModel* pModel = tandaModel();
+    const TandaQueueState* pState = pModel ? pModel->tandaState() : nullptr;
+    if (!pState) {
+        return copies;
+    }
+    const QVector<QUuid> ids = selectedTandaIdsWith(id);
+    for (const QUuid& tandaId : ids) {
+        if (const TandaSpan* pSpan = pState->spanById(tandaId)) {
+            copies.append(TandaEditor::copyOf(*pSpan));
+        }
+    }
+    return copies;
+}
+
+void WTandaQueueView::startTandaDrag(const QUuid& id) {
+    TandaQueueModel* pModel = tandaModel();
+    if (!pModel) {
+        return;
+    }
+    const QVector<QUuid> ids = selectedTandaIdsWith(id);
+    QModelIndexList headerIndices;
+    for (int row = 0; row < pModel->rowCount(); ++row) {
+        if (pModel->isHeaderRow(row) && ids.contains(pModel->tandaIdForRow(row))) {
+            headerIndices.append(pModel->index(row, 0));
+        }
+    }
+    // The tracks as URLs, for targets that take tracks only.
+    QMimeData* pMimeData = pModel->mimeData(headerIndices);
+    if (!pMimeData) {
+        pMimeData = new QMimeData;
+    }
+    // Within this list, only the pressed tanda moves.
+    pMimeData->setData(kTandaHeaderMimeType, id.toString(QUuid::WithoutBraces).toUtf8());
+    pMimeData->setData(TandaEditor::kTandaMimeType,
+            TandaEditor::encodeTandas(tandaCopiesFor(id)));
+    auto* pDrag = new QDrag(this);
+    pDrag->setMimeData(pMimeData);
+    pDrag->exec(Qt::CopyAction | Qt::MoveAction, Qt::MoveAction);
 }
 
 void WTandaQueueView::moveContextTanda(bool up) {
@@ -742,22 +844,21 @@ void WTandaQueueView::showTandaHeaderMenu(
         return;
     }
     TandaEditor* pEditor = editor();
-    if (!pEditor) {
-        if (isSearchedPlaylist()) {
-            return;
-        }
-        // Read-only, such as a History session.
-        WTandaView::showTandaHeaderMenu(globalPos, id);
-        return;
-    }
-    setContextTanda(id);
     QMenu menu(this);
     menu.setObjectName(QStringLiteral("AutoDJContextMenu"));
-    menu.addAction(m_pToggleCollapsedAction);
-    menu.addMenu(m_pChangeTandaTypeMenu);
-    menu.addAction(m_pRenameAction);
-    menu.addAction(m_pUngroupAction);
-    menu.addAction(m_pRemoveAction);
+    if (pEditor) {
+        setContextTanda(id);
+        menu.addAction(m_pToggleCollapsedAction);
+        menu.addMenu(m_pChangeTandaTypeMenu);
+        menu.addAction(m_pRenameAction);
+        menu.addAction(m_pUngroupAction);
+        menu.addAction(m_pRemoveAction);
+    } else if (!isSearchedPlaylist()) {
+        // A History session can still be expanded and collapsed.
+        connect(menu.addAction(toggleText(id)), &QAction::triggered, this, [this, id] {
+            toggleTanda(id);
+        });
+    }
     // Add the selected tandas to a playlist: the track menu's own submenu,
     // where a header stands for all its tracks, also when it is collapsed.
     if (WTrackMenu* pTrackMenu = trackMenu()) {
@@ -768,6 +869,23 @@ void WTandaQueueView::showTandaHeaderMenu(
             menu.addSeparator();
             menu.addMenu(pTrackMenu->playlistMenu());
         }
+    }
+    const auto copies = tandaCopiesFor(id);
+    // Copy whole tandas from playlists (including locked ones) and History.
+    TandaEditor* pQueueEditor = library() ? library()->autoDJTandaEditor() : nullptr;
+    if (pQueueEditor && !copies.isEmpty() && tandaModel()->canAddTandaToQueue()) {
+        QAction* pAddToQueue = menu.addAction(tr("Add to TangoQ"));
+        connect(pAddToQueue, &QAction::triggered, this, [this, pQueueEditor, copies] {
+            QString error;
+            if (pQueueEditor->addTandas(copies, 0, &error).isEmpty() &&
+                    !error.isEmpty()) {
+                showError(error);
+            }
+        });
+    }
+    if (!pEditor) {
+        menu.exec(globalPos);
+        return;
     }
     menu.addSeparator();
     menu.addAction(m_pMoveUpAction);
