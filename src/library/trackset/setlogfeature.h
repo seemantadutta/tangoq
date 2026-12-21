@@ -64,6 +64,11 @@ class SetlogFeature : public BasePlaylistFeature {
     /// split, so if this session was ended on purpose, it no longer is.
     static void tangoSessionJoined(const QSqlDatabase& database, int playlistId);
 
+    static QString sessionKey(const QSqlDatabase& database, int playlistId);
+    int currentSessionId() const {
+        return m_currentPlaylistId;
+    }
+
   public slots:
     void onRightClick(const QPoint& globalPos) override;
     void onRightClickChild(const QPoint& globalPos, const QModelIndex& index) override;

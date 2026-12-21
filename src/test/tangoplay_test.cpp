@@ -17,6 +17,7 @@
 #include "library/autodj/cortinaregistry.h"
 #include "library/autodj/performanceregistry.h"
 #include "library/autodj/playedtandas.h"
+#include "library/autodj/queueresume.h"
 #include "library/autodj/tandaqueuemodel.h"
 #include "library/autodj/tandaqueuestate.h"
 #include "library/dao/playlistdao.h"
@@ -538,4 +539,114 @@ TEST_F(TangoPlayTest, TheHistoryViewShowsHowEachRowWasPlayed) {
             EXPECT_FALSE(color.isValid());
         }
     }
+}
+
+TEST_F(TangoPlayTest, ResumeUsesExactDuplicateAndOnlyRestoresLiveAfterCrash) {
+    const int session = newSession(QDateTime::currentDateTimeUtc());
+    logPlay(session, tangoplay::describe(m_pFirst, 3, nullptr, true));
+    const int queue = playlistDao().createPlaylist(QStringLiteral("Queue"));
+    for (const auto& track : {m_pFirst, m_pSecond, m_pFirst}) {
+        ASSERT_TRUE(playlistDao().appendTrackToPlaylist(track->getId(), queue));
+    }
+    PlaylistTableModel model(nullptr, trackCollectionManager(), "mixxx.db.model.queue", true);
+    model.selectPlaylist(queue);
+    model.select();
+    QueueResume resume(database());
+    const auto restart = [&]() {
+        resume.begin();
+        return resume.resolve(model);
+    };
+    EXPECT_EQ(-1, restart().row);
+    resume.save(model, 2, session, true, false);
+    auto played = [this]() {
+        QSqlQuery query(database());
+        query.prepare(QStringLiteral("SELECT played FROM library WHERE id=?"));
+        query.addBindValue(m_pFirst->getId().toVariant());
+        return query.exec() && query.next() && query.value(0).toBool();
+    };
+    EXPECT_TRUE(played());
+    const auto interrupted = restart();
+    EXPECT_EQ(2, interrupted.row);
+    model.moveTrack(model.index(2, 0), model.index(0, 0));
+    EXPECT_EQ(0, restart().row);
+    model.moveTrack(model.index(0, 0), QModelIndex());
+    EXPECT_TRUE(interrupted.live);
+    resume.finish();
+    const auto clean = restart();
+    EXPECT_EQ(2, clean.row);
+    EXPECT_FALSE(clean.live);
+    EXPECT_TRUE(played());
+    EXPECT_FALSE(restart().live);
+    resume.setLive(true);
+    EXPECT_TRUE(restart().live);
+    resume.setLive(false);
+    EXPECT_FALSE(restart().live);
+    resume.waitFor(model, 1, false);
+    EXPECT_EQ(1, restart().row);
+    SetlogFeature::markTangoSessionEnded(database(), session);
+    EXPECT_EQ(-1, restart().row);
+    EXPECT_FALSE(played());
+}
+
+TEST_F(TangoPlayTest, ResumeAfterRemovingEntryUsesNearestCopyThenFallsBackSafely) {
+    const int session = newSession(QDateTime::currentDateTimeUtc());
+    logPlay(session, tangoplay::describe(m_pFirst, 3, nullptr, false));
+    const int queue = playlistDao().createPlaylist(QStringLiteral("Queue"));
+    for (const auto& track : {m_pFirst, m_pSecond, m_pFirst, m_pFirst}) {
+        ASSERT_TRUE(playlistDao().appendTrackToPlaylist(track->getId(), queue));
+    }
+    PlaylistTableModel model(nullptr, trackCollectionManager(), "mixxx.db.model.queue", true);
+    model.selectPlaylist(queue);
+    model.select();
+    QueueResume resume(database());
+    const auto restart = [&]() {
+        resume.begin();
+        return resume.resolve(model);
+    };
+    resume.begin();
+    resume.save(model, 2, session, false, false);
+    model.removeTrack(model.index(2, 0));
+    ASSERT_EQ(3, model.rowCount());
+    EXPECT_EQ(2, restart().row);
+    model.removeTrack(model.index(2, 0));
+    model.removeTrack(model.index(0, 0));
+    EXPECT_EQ(-1, restart().row);
+    resume.save(model, 0, session, true, false);
+    ASSERT_TRUE(playlistDao().setPlaylistLocked(session, true));
+    EXPECT_EQ(-1, restart().row);
+    ASSERT_TRUE(playlistDao().setPlaylistLocked(session, false));
+    resume.save(model, 0, session, true, false);
+    ASSERT_TRUE(QSqlQuery(database())
+                    .exec(QStringLiteral("UPDATE PlaylistTracks SET "
+                                         "pl_datetime_added=datetime('now','-"
+                                         "61 minutes')")));
+    EXPECT_EQ(-1, restart().row);
+}
+
+TEST_F(TangoPlayTest, ResumeRejectsDamagedRecordAndReusedHistoryId) {
+    const int session = newSession(QDateTime::currentDateTimeUtc());
+    logPlay(session, tangoplay::describe(m_pFirst, 1, nullptr, true));
+    const int queue = playlistDao().createPlaylist(QStringLiteral("Queue"));
+    ASSERT_TRUE(playlistDao().appendTrackToPlaylist(m_pFirst->getId(), queue));
+    PlaylistTableModel model(nullptr, trackCollectionManager(), "mixxx.db.model.queue", true);
+    model.selectPlaylist(queue);
+    model.select();
+    QueueResume resume(database());
+    const auto restart = [&]() {
+        resume.begin();
+        return resume.resolve(model);
+    };
+    resume.begin();
+    resume.save(model, 0, session, true, false);
+    SettingsDAO(database())
+            .setValue(QStringLiteral("tangoq.queue.resume_point"),
+                    QStringLiteral("{bad"));
+    EXPECT_EQ(-1, restart().row);
+    resume.save(model, 0, session, true, false);
+    ASSERT_TRUE(QSqlQuery(database())
+                    .exec(QStringLiteral(
+                            "UPDATE Playlists SET date_created='2020-01-01 "
+                            "00:00:00' WHERE id=%1")
+                                    .arg(session)));
+    EXPECT_EQ(-1, restart().row);
 }
