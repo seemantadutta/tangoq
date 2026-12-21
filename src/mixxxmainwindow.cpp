@@ -6,6 +6,7 @@
 #include <QDockWidget>
 #include <QFileDialog>
 #include <QGraphicsOpacityEffect>
+#include <QLabel>
 #include <QOpenGLContext>
 #include <QScreen>
 #include <QStyle>
@@ -470,6 +471,31 @@ void MixxxMainWindow::initialize() {
 #endif
 #endif
 
+    // The decks and queue are now connected. Only restore at startup,
+    // never when switching skins.
+    connect(m_pCoreServices->getLibrary().get(),
+            &Library::queueResumed,
+            this,
+            [this](int position, int total, const QString& artist) {
+                auto* notice = new QLabel(this);
+                notice->setAttribute(Qt::WA_TransparentForMouseEvents);
+                notice->setTextFormat(Qt::PlainText);
+                notice->setStyleSheet(
+                        QStringLiteral("background: #263643; color: white; "
+                                       "border-radius: 6px; padding: 10px;"));
+                QString text = tr("Resumed at track %1 of %2")
+                                       .arg(position)
+                                       .arg(total);
+                if (!artist.isEmpty()) {
+                    text += QStringLiteral(" · ") + artist;
+                }
+                notice->setText(notice->fontMetrics().elidedText(
+                        text, Qt::ElideRight, width() - 60));
+                notice->adjustSize();
+                notice->move((width() - notice->width()) / 2, 42);
+                notice->show();
+                QTimer::singleShot(6000, notice, &QObject::deleteLater);
+            });
     m_pCoreServices->getLibrary()->resumeQueue();
 
     // Show the menubar after the launch image is replaced by the skin widget,
