@@ -4,8 +4,8 @@
 #include <QCloseEvent>
 #include <QDebug>
 #include <QDockWidget>
-#include <QGraphicsOpacityEffect>
 #include <QFileDialog>
+#include <QGraphicsOpacityEffect>
 #include <QOpenGLContext>
 #include <QScreen>
 #include <QStyle>
@@ -469,6 +469,8 @@ void MixxxMainWindow::initialize() {
     slotUpdateMenuBarAltKeyConnection();
 #endif
 #endif
+
+    m_pCoreServices->getLibrary()->resumeQueue();
 
     // Show the menubar after the launch image is replaced by the skin widget,
     // otherwise it would shift the launch image shortly before the skin is visible.

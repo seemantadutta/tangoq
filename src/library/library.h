@@ -17,6 +17,7 @@
 
 class AnalysisFeature;
 class AutoDJFeature;
+class QueueResume;
 class TandaEditor;
 class BrowseFeature;
 class ControlObject;
@@ -90,6 +91,8 @@ class Library: public QObject {
     /// of the Auto DJ queue). Ownership passes to `parent` (the main window),
     /// which is responsible for placing it via QMainWindow::addDockWidget().
     QDockWidget* createAutoDJDockWidget(QWidget* parent);
+    void resumeQueue();
+    Q_SIGNAL void queueResumed(int position, int total, const QString& artist);
 
     /// Needed for exposing models to QML
     LibraryTableModel* trackTableModel() const;
@@ -194,6 +197,7 @@ class Library: public QObject {
     WLibrary* m_pLibraryWidget;
     MixxxLibraryFeature* m_pMixxxLibraryFeature;
     AutoDJFeature* m_pAutoDJFeature;
+    std::unique_ptr<QueueResume> m_pResume;
     PlaylistFeature* m_pPlaylistFeature;
     CrateFeature* m_pCrateFeature;
     AnalysisFeature* m_pAnalysisFeature;

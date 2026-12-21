@@ -243,6 +243,7 @@ class AutoDJProcessor : public QObject {
     // keep_queue to verify the stock Auto DJ path. Reverting the commit that
     // introduced this restores the user-switchable Tango mode.
     void lockTangoModeOn();
+    bool restoreQueueEntry(int row, bool live);
 
     // Tango DJ mode set timing: the estimated remaining playback time of the
     // current Auto DJ set, i.e. the unplayed part of the current (playing or
@@ -352,6 +353,9 @@ class AutoDJProcessor : public QObject {
     // Emitted when the LIVE-mode accidental-stop guard arms/disarms so the toolbar
     // can show a "Confirm Stop?" prompt on the Auto DJ button.
     void stopGuardArmedChanged(bool armed);
+    void keepQueueWaiting(int nextRow);
+    void liveChanged(bool live);
+    void queueRestored(int row, const QString& artist);
     // Tango mode: TangoQ started playing the queued track at
     // oneBasedQueuePosition. Emitted once per play, when the queue cursor moves
     // past it, so a track repeated in the set (e.g. a reused cortina) is
@@ -741,8 +745,8 @@ class AutoDJProcessor : public QObject {
     // queue state" menu action. Re-armed to 0 after each handled trigger.
     ControlPushButton m_resetQueueState;
 
-    // LIVE mode (Tango performance lock). Session-only, not persisted: defaults
-    // off at every launch. While on, it arms the accidental-stop guards.
+    // LIVE arms the accidental-stop guards. Only a continuing crashed set
+    // can restore it on startup.
     ControlObject m_liveMode;
 
     // Tango HUD (toolbar heads-up display) publish channels. Read-only outputs
