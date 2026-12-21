@@ -126,6 +126,7 @@ class BaseTrackTableModel : public QAbstractTableModel, public TrackModel {
   signals:
     /// The set of pause-after rows changed: repaint, and re-read it.
     void pauseAfterRowsChanged();
+    void pauseMarkEdited(int entryId, bool marked);
 
   public:
     // Calculate the number of columns from all valid

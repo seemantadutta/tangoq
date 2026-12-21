@@ -10,6 +10,7 @@
 #include "library/autodj/autodjfeature.h"
 #include "library/autodj/autodjprocessor.h"
 #include "library/autodj/cortinaregistry.h"
+#include "library/autodj/performanceregistry.h"
 #include "library/autodj/queueresume.h"
 #include "library/autodj/wtandaqueueview.h"
 #include "library/banshee/bansheefeature.h"
@@ -94,6 +95,8 @@ Library::Library(
     CortinaRegistry::instance().attachDatabase(
             m_pTrackCollectionManager->internalCollection()->database());
 
+    PerformanceRegistry::instance().attachDatabase(
+            m_pTrackCollectionManager->internalCollection()->database());
     m_pResume = std::make_unique<QueueResume>(
             m_pTrackCollectionManager->internalCollection()->database());
 
@@ -323,6 +326,7 @@ Library::Library(
 void Library::resumeQueue() {
     auto* processor = m_pAutoDJFeature->autoDJProcessor();
     auto* queue = processor->getTableModel();
+    queue->restoreQueuePauses();
     const auto point = m_pResume->resolve(*queue);
     if (point.row >= 0) {
         processor->restoreQueueEntry(point.row, point.live);
@@ -330,6 +334,7 @@ void Library::resumeQueue() {
 }
 
 Library::~Library() {
+    PerformanceRegistry::instance().detachDatabase();
     // The database closes after the library: stop saving cortina marks.
     CortinaRegistry::instance().detachDatabase();
 }

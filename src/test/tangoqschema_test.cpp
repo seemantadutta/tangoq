@@ -72,6 +72,8 @@ TEST_F(TangoQSchemaTest, CreatesTheTangoQTablesWithTheirOwnVersion) {
     EXPECT_TRUE(MixxxDb::initTangoQSchema(dbConnection(), backupPath()));
 
     EXPECT_TRUE(tableExists(dbConnection(), QStringLiteral("tangoq_cortina")));
+    EXPECT_TRUE(tableExists(dbConnection(), QStringLiteral("tangoq_pause")));
+    EXPECT_TRUE(tableExists(dbConnection(), QStringLiteral("tangoq_performance")));
     EXPECT_TRUE(tableExists(dbConnection(), QStringLiteral("tangoq_play")));
     EXPECT_TRUE(tableExists(dbConnection(), QStringLiteral("tangoq_played_tanda")));
     EXPECT_TRUE(tableExists(dbConnection(), QStringLiteral("tangoq_list_tanda")));
