@@ -92,6 +92,12 @@ class TandaQueueState : public QObject {
 
     static QString typeToString(TandaType type);
 
+    /// Copies the tandas of one playlist to another that holds the same tracks
+    /// in the same order, e.g. a duplicated playlist. Each copy gets a new id.
+    static bool copyListTandas(const QSqlDatabase& database,
+            int fromPlaylistId,
+            int toPlaylistId);
+
   signals:
     void spansChanged();
     void collapsedChanged(const QUuid& id, bool collapsed);

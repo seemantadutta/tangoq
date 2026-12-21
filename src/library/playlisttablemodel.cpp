@@ -130,6 +130,20 @@ void PlaylistTableModel::initSortColumnMapping() {
     }
 }
 
+void PlaylistTableModel::search(const QString& searchText) {
+    const bool changed = searchText != currentSearch();
+    TrackSetTableModel::search(searchText);
+    if (changed && m_iPlaylistId != kInvalidPlaylistId) {
+        emit playlistSearchChanged(m_iPlaylistId);
+    }
+}
+
+QString PlaylistTableModel::searchForPlaylist(int playlistId) const {
+    // The current search is saved to the map only when leaving a playlist.
+    return playlistId == m_iPlaylistId ? currentSearch().trimmed()
+                                       : m_searchTexts.value(playlistId).trimmed();
+}
+
 void PlaylistTableModel::selectPlaylist(int playlistId) {
     // qDebug() << "PlaylistTableModel::selectPlaylist" << playlistId;
     if (m_iPlaylistId == playlistId) {

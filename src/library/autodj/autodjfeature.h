@@ -10,6 +10,7 @@
 #include <memory>
 
 #include "control/controlpushbutton.h"
+#include "library/autodj/tandaeditor.h"
 #include "library/autodj/tangoplay.h"
 #include "library/dao/autodjcratesdao.h"
 #include "library/libraryfeature.h"
@@ -32,7 +33,7 @@ class QPoint;
 class TandaQueueState;
 enum class TandaType;
 
-class AutoDJFeature : public LibraryFeature {
+class AutoDJFeature : public LibraryFeature, public TandaEditor {
     Q_OBJECT
   public:
     AutoDJFeature(Library* pLibrary,
@@ -73,19 +74,20 @@ class AutoDJFeature : public LibraryFeature {
     void tangoTrackStarted(const TangoPlay& play);
 
   public:
-    QUuid makeTanda(const QVector<int>& oneBasedPositions,
-            TandaType type,
-            QString* pError = nullptr);
-    bool ungroupTanda(const QUuid& id);
-    bool changeTandaType(const QUuid& id, TandaType type);
+    // TandaEditor
+    TandaQueueState* tandaState() const override {
+        return m_pTandaQueueState.get();
+    }
+    bool isAutoDJQueue() const override {
+        return true;
+    }
+    /// Refused for the tanda holding the playing track.
     bool moveTanda(const QUuid& id,
             int newAnchorPosition,
-            QString* pError = nullptr);
-    bool moveTandaUp(const QUuid& id, QString* pError = nullptr);
+            QString* pError = nullptr) override;
     /// Why a move was refused: the one thing that cannot move while a set
     /// runs is the playing track, and with it its tanda as a whole.
     static QString playingTrackIsFixedMessage();
-    bool moveTandaDown(const QUuid& id, QString* pError = nullptr);
 
     bool hasTrackTable() override {
         return true;

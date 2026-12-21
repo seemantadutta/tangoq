@@ -207,7 +207,9 @@ void TandaQueueState::restore(const QVector<TrackId>& queue) {
     QVector<TandaSpan> candidates;
     bool importFromSettings = false;
     if (usesDatabase()) {
-        importFromSettings =
+        // Only the queue has a settings file to import from: a playlist's
+        // tandas must not use up the queue's one-time import.
+        importFromSettings = m_pConfig &&
                 SettingsDAO(m_database).getValue(kImportedKey) != QStringLiteral("1");
         if (!readDatabase(&candidates)) {
             // E.g. the TangoQ tables do not exist: keep using the settings.
@@ -778,4 +780,28 @@ void TandaQueueState::saveToDatabase() {
         }
     }
     QSqlQuery(m_database).exec(QStringLiteral("RELEASE tangoq_list_tandas"));
+}
+
+// static
+bool TandaQueueState::copyListTandas(
+        const QSqlDatabase& database, int fromPlaylistId, int toPlaylistId) {
+    TandaQueueState source((UserSettingsPointer()));
+    source.attachDatabase(database, fromPlaylistId);
+    QVector<TandaSpan> spans;
+    if (!source.readDatabase(&spans)) {
+        return false;
+    }
+    if (spans.isEmpty()) {
+        return true;
+    }
+    TandaQueueState target((UserSettingsPointer()));
+    target.attachDatabase(database, toPlaylistId);
+    for (TandaSpan& span : spans) {
+        // A tanda id is unique across all lists.
+        span.id = QUuid::createUuid();
+    }
+    target.m_spans = std::move(spans);
+    target.sortSpans();
+    target.saveToDatabase();
+    return true;
 }

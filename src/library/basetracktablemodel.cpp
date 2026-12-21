@@ -663,6 +663,36 @@ void BaseTrackTableModel::reanchorPauseAfterRows() {
             {Qt::DisplayRole});
 }
 
+void BaseTrackTableModel::enablePlaylistMarks() {
+    m_showPlaylistMarks = true;
+    observeDuplicateTrackIds();
+}
+
+void BaseTrackTableModel::observeDuplicateTrackIds() {
+    // Both edits and changing a track's cortina status can change the set.
+    connect(this,
+            &QAbstractItemModel::rowsInserted,
+            this,
+            &BaseTrackTableModel::invalidateDuplicateTrackIds,
+            Qt::UniqueConnection);
+    connect(this,
+            &QAbstractItemModel::rowsRemoved,
+            this,
+            &BaseTrackTableModel::invalidateDuplicateTrackIds,
+            Qt::UniqueConnection);
+    connect(this,
+            &QAbstractItemModel::modelReset,
+            this,
+            &BaseTrackTableModel::invalidateDuplicateTrackIds,
+            Qt::UniqueConnection);
+    connect(&CortinaRegistry::instance(),
+            &CortinaRegistry::cortinaMarksChanged,
+            this,
+            &BaseTrackTableModel::invalidateDuplicateTrackIds,
+            Qt::UniqueConnection);
+    invalidateDuplicateTrackIds();
+}
+
 void BaseTrackTableModel::setShowCortinaMarks(bool enable) {
     if (m_showCortinaMarks == enable) {
         return;
@@ -707,24 +737,7 @@ void BaseTrackTableModel::setShowCortinaMarks(bool enable) {
         disconnect(&PerformanceRegistry::instance(), nullptr, this, nullptr);
     }
     if (enable) {
-        // Any queue edit can create or resolve a duplicate, and tagging a track
-        // as a cortina takes it out of the reckoning, so recompute after both.
-        connect(this,
-                &QAbstractItemModel::rowsInserted,
-                this,
-                &BaseTrackTableModel::invalidateDuplicateTrackIds);
-        connect(this,
-                &QAbstractItemModel::rowsRemoved,
-                this,
-                &BaseTrackTableModel::invalidateDuplicateTrackIds);
-        connect(this,
-                &QAbstractItemModel::modelReset,
-                this,
-                &BaseTrackTableModel::invalidateDuplicateTrackIds);
-        connect(&CortinaRegistry::instance(),
-                &CortinaRegistry::cortinaMarksChanged,
-                this,
-                &BaseTrackTableModel::invalidateDuplicateTrackIds);
+        observeDuplicateTrackIds();
         connect(&PerformanceRegistry::instance(),
                 &PerformanceRegistry::performanceMarksChanged,
                 this,
@@ -897,13 +910,13 @@ QVariant BaseTrackTableModel::data(
         // Order is deliberate - the red now-playing colour above wins over both,
         // and blue wins over amber, so a repeated cortina still reads as a
         // cortina rather than as a mistake.
-        if (m_showCortinaMarks) {
+        if (m_showCortinaMarks || m_showPlaylistMarks) {
             const TrackId trackId(rawSiblingValue(
                     index, ColumnCache::COLUMN_LIBRARYTABLE_ID));
             if (CortinaRegistry::instance().contains(trackId)) {
                 return QVariant::fromValue(QColor(0x33, 0x88, 0xff));
             }
-            if (PerformanceRegistry::instance().contains(trackId)) {
+            if (m_showCortinaMarks && PerformanceRegistry::instance().contains(trackId)) {
                 return QVariant::fromValue(QColor(0x44, 0xcc, 0x88));
             }
             if (duplicateTrackIds().contains(trackId)) {
@@ -976,34 +989,31 @@ QVariant BaseTrackTableModel::data(
         }
     }
 
-    // Tag the Auto DJ list title (display only; the stored title is untouched).
-    // The tags compose because a cortina can also be the point the set pauses
-    // at, and a colour could not say which of the two it meant. A cortina is
-    // never also a duplicate, so only the pause tag ever joins another.
-    if (role == Qt::DisplayRole && m_showCortinaMarks &&
+    // Both lists flag duplicate tracks. Only the queue uses performance
+    // marks, start times, pauses and custom display names.
+    if (role == Qt::DisplayRole && (m_showPlaylistMarks || m_showCortinaMarks) &&
             mapColumn(index.column()) == ColumnCache::COLUMN_LIBRARYTABLE_TITLE) {
         const TrackId trackId(rawSiblingValue(
                 index, ColumnCache::COLUMN_LIBRARYTABLE_ID));
         QStringList marks;
         if (CortinaRegistry::instance().contains(trackId)) {
             marks << QStringLiteral("CORTINA");
-        } else if (PerformanceRegistry::instance().contains(trackId)) {
+        } else if (m_showCortinaMarks && PerformanceRegistry::instance().contains(trackId)) {
             marks << QStringLiteral("PERFORMANCE");
         } else if (duplicateTrackIds().contains(trackId)) {
             marks << QStringLiteral("DUPLICATE");
         }
-        const QString startTimeMark = tangoStartTimeMark(index);
-        if (!startTimeMark.isEmpty()) {
-            marks << startTimeMark;
+        QString title;
+        if (m_showCortinaMarks) {
+            const QString startTimeMark = tangoStartTimeMark(index);
+            if (!startTimeMark.isEmpty()) {
+                marks << startTimeMark;
+            }
+            if (isPauseAfterRow(index.row()) || isActivePauseAfterRow(index.row())) {
+                marks << QStringLiteral("PAUSE AFTER");
+            }
+            title = TrackLabelRegistry::instance().label(trackId);
         }
-        if (isPauseAfterRow(index.row()) || isActivePauseAfterRow(index.row())) {
-            marks << QStringLiteral("PAUSE AFTER");
-        }
-        // A display name stands in for the title when the DJ has given the
-        // track one - the real title often says nothing about the job the track
-        // does tonight. Only this column changes; artist and album still show
-        // the real metadata, so the row remains identifiable as its file.
-        QString title = TrackLabelRegistry::instance().label(trackId);
         if (title.isEmpty()) {
             title = roleValue(index, rawValue(index), role).toString();
         }
@@ -1011,9 +1021,7 @@ QVariant BaseTrackTableModel::data(
             return QStringLiteral("[-- %1 --] %2")
                     .arg(marks.join(QStringLiteral(" -- ")), title);
         }
-        if (TrackLabelRegistry::instance().contains(trackId)) {
-            return title;
-        }
+        return title;
     }
 
     return roleValue(index, rawValue(index), role);

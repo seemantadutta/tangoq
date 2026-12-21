@@ -285,7 +285,10 @@ QVariant TandaQueueModel::data(const QModelIndex& proxyIndex, int role) const {
             performance = played == TangoPlayRole::Performance;
         } else {
             cortina = CortinaRegistry::instance().contains(trackId);
-            performance = !cortina && PerformanceRegistry::instance().contains(trackId);
+            // A performance mark is a queue matter: playlists show cortinas
+            // only (2026-12-06).
+            performance = !cortina && !m_playlistMode &&
+                    PerformanceRegistry::instance().contains(trackId);
         }
         QColor background;
         if (m_pColorPalette->colorCodingEnabled()) {
@@ -319,7 +322,8 @@ QVariant TandaQueueModel::data(const QModelIndex& proxyIndex, int role) const {
                 return QStringLiteral("!");
             }
             if (role == Qt::DisplayRole) {
-                if (m_pPlaylistModel->showCortinaMarks() || m_readOnly) {
+                if (m_pPlaylistModel->showCortinaMarks() || m_readOnly ||
+                        m_playlistMode) {
                     if (cortina) {
                         return QStringLiteral("c");
                     }
@@ -365,6 +369,9 @@ QVariant TandaQueueModel::data(const QModelIndex& proxyIndex, int role) const {
         return {};
     }
     if (role == DisclosureActionRole) {
+        if (isSearchingReadOnly()) {
+            return {};
+        }
         return showsCollapsed(*pSpan) ? tr("Expand tanda") : tr("Collapse tanda");
     }
     const auto problems = m_checks.tandas.value(pRow->tandaId);
@@ -443,7 +450,8 @@ QVariant TandaQueueModel::data(const QModelIndex& proxyIndex, int role) const {
 bool TandaQueueModel::setData(
         const QModelIndex& proxyIndex, const QVariant& value, int role) {
     const QModelIndex sourceIndex = mapToSource(proxyIndex);
-    return sourceIndex.isValid() && m_pPlaylistModel->setData(sourceIndex, value, role);
+    return !isSearchedPlaylist() && sourceIndex.isValid() &&
+            m_pPlaylistModel->setData(sourceIndex, value, role);
 }
 
 QVariant TandaQueueModel::headerData(
@@ -457,7 +465,12 @@ QVariant TandaQueueModel::headerData(
 Qt::ItemFlags TandaQueueModel::flags(const QModelIndex& proxyIndex) const {
     const QModelIndex sourceIndex = mapToSource(proxyIndex);
     if (sourceIndex.isValid()) {
-        return m_pPlaylistModel->flags(sourceIndex);
+        auto flags = m_pPlaylistModel->flags(sourceIndex);
+        if (isSearchedPlaylist()) {
+            flags &= ~(Qt::ItemIsEditable | Qt::ItemIsDragEnabled | Qt::ItemIsDropEnabled |
+                    Qt::ItemIsUserCheckable);
+        }
+        return flags;
     }
     if (!proxyIndex.isValid()) {
         return Qt::NoItemFlags;
@@ -684,11 +697,15 @@ const QList<int>& TandaQueueModel::searchColumns() const {
 }
 
 void TandaQueueModel::removeTracks(const QModelIndexList& indices) {
-    m_pPlaylistModel->removeTracks(mapSelectionToSource(indices));
+    if (!isSearchedPlaylist()) {
+        m_pPlaylistModel->removeTracks(mapSelectionToSource(indices));
+    }
 }
 
 void TandaQueueModel::cutTracks(const QModelIndexList& indices) {
-    m_pPlaylistModel->cutTracks(mapSelectionToSource(indices));
+    if (!isSearchedPlaylist()) {
+        m_pPlaylistModel->cutTracks(mapSelectionToSource(indices));
+    }
 }
 
 void TandaQueueModel::copyTracks(const QModelIndexList& indices) const {
@@ -696,6 +713,9 @@ void TandaQueueModel::copyTracks(const QModelIndexList& indices) const {
 }
 
 QList<int> TandaQueueModel::pasteTracks(const QModelIndex& index) {
+    if (isSearchedPlaylist()) {
+        return {};
+    }
     const QList<int> sourceRows =
             m_pPlaylistModel->pasteTracks(sourceIndexForInsertion(index));
     QList<int> proxyRows;
@@ -712,23 +732,35 @@ QList<int> TandaQueueModel::pasteTracks(const QModelIndex& index) {
 
 int TandaQueueModel::addTracks(
         const QModelIndex& index, const QList<QString>& locations) {
+    if (isSearchedPlaylist()) {
+        return 0;
+    }
     return m_pPlaylistModel->addTracks(sourceIndexForInsertion(index), locations);
 }
 
 int TandaQueueModel::addTracksWithTrackIds(const QModelIndex& index,
         const QList<TrackId>& tracks,
         int* pOutInsertionPos) {
+    if (isSearchedPlaylist()) {
+        return 0;
+    }
     return m_pPlaylistModel->addTracksWithTrackIds(
             sourceIndexForInsertion(index), tracks, pOutInsertionPos);
 }
 
 bool TandaQueueModel::canMoveVisibleRow(int proxyRow) const {
+    if (isSearchedPlaylist()) {
+        return false;
+    }
     const int sourceRow = sourceRowForVisibleRow(proxyRow);
     return sourceRow < 0 || !m_pProcessor || m_pProcessor->canMoveQueueRow(sourceRow);
 }
 
 void TandaQueueModel::moveTrack(
         const QModelIndex& sourceIndex, const QModelIndex& destIndex) {
+    if (isSearchedPlaylist()) {
+        return;
+    }
     const QModelIndex mappedSource = mapToSource(sourceIndex);
     if (!mappedSource.isValid()) {
         return;
@@ -738,7 +770,7 @@ void TandaQueueModel::moveTrack(
 }
 
 bool TandaQueueModel::isLocked() {
-    return m_pPlaylistModel->isLocked();
+    return isSearchedPlaylist() || m_pPlaylistModel->isLocked();
 }
 
 QAbstractItemDelegate* TandaQueueModel::delegateForColumn(
@@ -757,7 +789,37 @@ TrackModel::Capabilities TandaQueueModel::getCapabilities() const {
                 Capability::Remove | Capability::RemoveCrate | Capability::Sorting);
         caps.setFlag(Capability::RemovePlaylist, false);
     }
+    if (m_playlistMode) {
+        // A playlist keeps its order: sorting would break up its tandas, and
+        // nothing would say that # brings the order back (decided 2026-12-04).
+        caps.setFlag(Capability::Sorting, false);
+        if (isSearching()) {
+            // Keep the menu's normal capabilities for when search clears.
+            caps |= Capability::Locked;
+            caps &= ~(Capability::Reorder | Capability::ReceiveDrops);
+        }
+    }
     return caps;
+}
+
+void TandaQueueModel::setPlaylistMode(bool playlistMode) {
+    if (m_playlistMode == playlistMode) {
+        return;
+    }
+    m_playlistMode = playlistMode;
+    rebuild();
+}
+
+bool TandaQueueModel::isSearching() const {
+    return !m_pPlaylistModel->currentSearch().trimmed().isEmpty();
+}
+
+bool TandaQueueModel::canEditTandaPositions() const {
+    return editor() && !placesByPosition();
+}
+
+bool TandaQueueModel::placesByPosition() const {
+    return m_readOnly || isSearchedPlaylist();
 }
 
 void TandaQueueModel::setReadOnly(bool readOnly) {
@@ -777,7 +839,13 @@ bool TandaQueueModel::setModelSetting(
     return m_pPlaylistModel->setModelSetting(mapModelSettingName(name), value);
 }
 
-QString TandaQueueModel::mapModelSettingName(const QString& name) {
+QString TandaQueueModel::mapModelSettingName(const QString& name) const {
+    // A playlist keeps the layout it had before it showed tandas. The header
+    // state is matched by column name, so the added Item Type column simply
+    // starts hidden there.
+    if (m_playlistMode) {
+        return name;
+    }
     // The tango queue keeps its own column layout, separate from the plain Auto
     // DJ playlist model it wraps (both share one model-settings namespace).
     // DlgAutoDJ loads the plain model first, then switches to this proxy; that
@@ -804,7 +872,7 @@ void TandaQueueModel::setDefaultSort(
 }
 
 bool TandaQueueModel::isColumnSortable(int column) const {
-    if (column == tandaTypeColumn()) {
+    if (column == tandaTypeColumn() || m_playlistMode) {
         return false;
     }
     return m_pPlaylistModel->isColumnSortable(column);
@@ -868,7 +936,7 @@ void TandaQueueModel::rebuild() {
     m_visibleRows.clear();
     m_proxyRowBySourceRow.fill(-1, m_pPlaylistModel->rowCount());
 
-    if (m_readOnly) {
+    if (placesByPosition()) {
         // Place rows by their stored position, so a search that hides some
         // rows still shows the others under their tanda. The list is shown in
         // position order (see SetlogFeature).
@@ -935,6 +1003,12 @@ bool TandaQueueModel::recomputeChecks() {
     if (m_readOnly) {
         return false;
     }
+    if (m_playlistMode && m_pState->spans().isEmpty()) {
+        // A plain playlist of tracks: nothing to check.
+        const bool changed = !m_checks.isEmpty();
+        m_checks = {};
+        return changed;
+    }
     QVector<tandaqueuechecks::Row> rows;
     rows.reserve(m_pPlaylistModel->rowCount());
     for (int sourceRow = 0; sourceRow < m_pPlaylistModel->rowCount(); ++sourceRow) {
@@ -950,6 +1024,21 @@ bool TandaQueueModel::recomputeChecks() {
         rows.append(row);
     }
     tandaqueuechecks::Result checks = tandaqueuechecks::check(rows);
+    if (m_playlistMode) {
+        // A playlist of tandas is a collection, not a night: tandas next to
+        // each other with no cortina between them are normal there, and so
+        // are cortinas next to each other. The other checks still catch
+        // mistakes (decided 2026-12-05 and 12-06).
+        const auto dropOrderProblems = [](auto& problemsByKey) {
+            for (auto it = problemsByKey.begin(); it != problemsByKey.end();) {
+                it.value().removeAll(tandaqueuechecks::Problem::NoCortinaBeforeTanda);
+                it.value().removeAll(tandaqueuechecks::Problem::CortinaAfterCortina);
+                it = it.value().isEmpty() ? problemsByKey.erase(it) : std::next(it);
+            }
+        };
+        dropOrderProblems(checks.rows);
+        dropOrderProblems(checks.tandas);
+    }
     if (checks == m_checks) {
         return false;
     }
@@ -1150,6 +1239,9 @@ QString TandaQueueModel::tandaSummary(const QUuid& id) const {
 }
 
 bool TandaQueueModel::renameTandaFromDisplayText(const QUuid& id, const QString& text) {
+    if (isSearchedPlaylist()) {
+        return false;
+    }
     // The dialog prefills the full "label - N track(s)" summary with only the
     // label selected, so a normal edit changes just the label. Strip the known
     // count suffix to recover the new label; if the user did edit into the
@@ -1188,7 +1280,7 @@ QString TandaQueueModel::tandaProgressStates(const TandaSpan& span) const {
 }
 
 bool TandaQueueModel::isSearchingReadOnly() const {
-    return m_readOnly && !m_pPlaylistModel->currentSearch().trimmed().isEmpty();
+    return placesByPosition() && isSearching();
 }
 
 bool TandaQueueModel::showsCollapsed(const TandaSpan& span) const {
@@ -1218,15 +1310,16 @@ QColor TandaQueueModel::headerTextColor(int proxyRow) const {
 
 int TandaQueueModel::positionOfSourceRow(int sourceRow) const {
     const int column = m_pPlaylistModel->fieldIndex(PLAYLISTTRACKSTABLE_POSITION);
-    return m_readOnly && column >= 0
+    return placesByPosition() && column >= 0
             ? m_pPlaylistModel->index(sourceRow, column).data().toInt()
             : sourceRow + 1;
 }
 
 QList<int> TandaQueueModel::sourceRowsOf(const TandaSpan& span) const {
-    // In a read-only list a search can hide rows, so positions are not rows.
-    const int first = m_readOnly ? 0 : qMax(0, span.anchorPosition - 1);
-    const int end = m_readOnly
+    // When placed by position a search can hide rows, so positions are not rows.
+    const bool byPosition = placesByPosition();
+    const int first = byPosition ? 0 : qMax(0, span.anchorPosition - 1);
+    const int end = byPosition
             ? m_pPlaylistModel->rowCount()
             : qMin<int>(m_pPlaylistModel->rowCount(),
                       span.anchorPosition - 1 + span.members.size());

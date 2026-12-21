@@ -8,6 +8,8 @@
 #include "library/trackset/baseplaylistfeature.h"
 #include "preferences/usersettings.h"
 
+class PlaylistTandaEditor;
+class TandaQueueModel;
 class TreeItem;
 class QPoint;
 
@@ -38,6 +40,7 @@ class PlaylistFeature : public BasePlaylistFeature {
     void slotShufflePlaylist();
 
   protected:
+    QAbstractItemModel* trackModelForPlaylist(int playlistId) override;
     void decorateChild(TreeItem* pChild, int playlistId) override;
     QList<IdAndLabel> createPlaylistLabels();
     QModelIndex constructChildModel(int selectedId);
@@ -46,4 +49,7 @@ class PlaylistFeature : public BasePlaylistFeature {
     QString getRootViewHtml() const override;
 
     QAction* m_pShufflePlaylistAction;
+    // TangoQ: the shown playlist's tandas, and the model that shows them.
+    PlaylistTandaEditor* m_pTandaEditor;
+    TandaQueueModel* m_pTandaModel;
 };

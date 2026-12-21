@@ -1911,6 +1911,16 @@ void WTrackTableView::slotSortingChanged(int headerSection, Qt::SortOrder order)
 
     TrackModel::SortColumnId sortColumnId = pTrackModel->sortColumnIdFromColumnIndex(headerSection);
     if (sortColumnId == TrackModel::SortColumnId::Invalid) {
+        // TangoQ: a column that does not sort (such as Preview) must not take
+        // the sort arrow either: put it back on the column the list is sorted by.
+        const int sortedColumn = pTrackModel->columnIndexFromSortColumnId(
+                static_cast<TrackModel::SortColumnId>(
+                        static_cast<int>(m_pSortColumn->get())));
+        if (sortedColumn >= 0) {
+            const QSignalBlocker blocker(horizontalHeader());
+            horizontalHeader()->setSortIndicator(sortedColumn,
+                    static_cast<Qt::SortOrder>(static_cast<int>(m_pSortOrder->get())));
+        }
         return;
     }
 

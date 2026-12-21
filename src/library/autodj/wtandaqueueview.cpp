@@ -30,6 +30,7 @@
 #include "library/autodj/autodjfeature.h"
 #include "library/autodj/autodjqueuereset.h"
 #include "library/autodj/cortinaregistry.h"
+#include "library/autodj/tandaeditor.h"
 #include "library/autodj/tandaqueuemodel.h"
 #include "library/autodj/tandaqueuestate.h"
 #include "library/playlisttablemodel.h"
@@ -77,13 +78,11 @@ void drawProgressPip(
 WTandaQueueView::WTandaQueueView(QWidget* pParent,
         UserSettingsPointer pConfig,
         Library* pLibrary,
-        double backgroundColorOpacity,
-        AutoDJFeature* pAutoDJFeature)
+        double backgroundColorOpacity)
         : WTandaView(pParent,
                   std::move(pConfig),
                   pLibrary,
                   backgroundColorOpacity),
-          m_pAutoDJFeature(pAutoDJFeature),
           m_pChangeTandaTypeMenu(new QMenu(tr("Change tanda type"), this)),
           m_pTandaSeparator(new QAction(this)),
           m_pToggleCollapsedAction(new QAction(this)),
@@ -95,7 +94,10 @@ WTandaQueueView::WTandaQueueView(QWidget* pParent,
     m_pauseBlinkTimer.setInterval(500);
     connect(&m_pauseBlinkTimer, &QTimer::timeout, this, [this] {
         m_pauseBlinkOn = !m_pauseBlinkOn;
-        viewport()->update();
+        // Only the queue has pause marks; do not repaint other lists.
+        if (TandaEditor* pEditor = editor(); pEditor && pEditor->isAutoDJQueue()) {
+            viewport()->update();
+        }
     });
     m_pauseBlinkTimer.start();
 
@@ -125,8 +127,9 @@ WTandaQueueView::WTandaQueueView(QWidget* pParent,
         for (const auto& entry : types) {
             QAction* pAction = m_pChangeTandaTypeMenu->addAction(entry.first);
             connect(pAction, &QAction::triggered, this, [this, type = entry.second] {
-                if (!m_contextTandaId.isNull()) {
-                    m_pAutoDJFeature->changeTandaType(m_contextTandaId, type);
+                if (TandaEditor* pEditor = editor();
+                        pEditor && !m_contextTandaId.isNull()) {
+                    pEditor->changeTandaType(m_contextTandaId, type);
                 }
             });
         }
@@ -140,8 +143,9 @@ WTandaQueueView::WTandaQueueView(QWidget* pParent,
         renameContextTanda();
     });
     connect(m_pUngroupAction, &QAction::triggered, this, [this] {
-        if (!m_contextTandaId.isNull()) {
-            m_pAutoDJFeature->ungroupTanda(m_contextTandaId);
+        if (TandaEditor* pEditor = editor();
+                pEditor && !m_contextTandaId.isNull()) {
+            pEditor->ungroupTanda(m_contextTandaId);
         }
     });
     // Show the same Remove shortcut hint as the track context menu (Cmd+Backspace
@@ -161,7 +165,42 @@ WTandaQueueView::WTandaQueueView(QWidget* pParent,
     });
 }
 
+TandaEditor* WTandaQueueView::editor() const {
+    TandaQueueModel* pModel = tandaModel();
+    return pModel ? pModel->editor() : nullptr;
+}
+
+TandaQueueState* WTandaQueueView::tandaState() const {
+    TandaEditor* pEditor = editor();
+    return pEditor ? pEditor->tandaState() : nullptr;
+}
+
+bool WTandaQueueView::isShownListLocked() const {
+    TandaQueueModel* pModel = tandaModel();
+    return pModel && pModel->isLocked();
+}
+
+bool WTandaQueueView::isSearchedPlaylist() const {
+    TandaQueueModel* pModel = tandaModel();
+    return pModel && pModel->isSearchedPlaylist();
+}
+
+bool WTandaQueueView::canEditTandaPositions() const {
+    TandaQueueModel* pModel = tandaModel();
+    return pModel && pModel->canEditTandaPositions() && !isShownListLocked();
+}
+
 void WTandaQueueView::mouseMoveEvent(QMouseEvent* pEvent) {
+    if (isSearchedPlaylist() && pEvent->buttons() == Qt::LeftButton) {
+        // No drag at all, of tracks or tandas.
+        pEvent->accept();
+        return;
+    }
+    if (!canEditTandaPositions()) {
+        // Read-only (History), locked or searched: a header does not drag.
+        WTandaView::mouseMoveEvent(pEvent);
+        return;
+    }
     if (!m_pressedHeaderTandaId.isNull() &&
             pEvent->buttons() == Qt::LeftButton &&
             DragAndDropHelper::mouseMoveInitiatesDrag(pEvent)) {
@@ -175,13 +214,17 @@ void WTandaQueueView::mouseMoveEvent(QMouseEvent* pEvent) {
         return;
     }
     // Skip WTandaView on purpose: it stops a pressed header from dragging,
-    // because History is read-only, while the queue moves tandas by their
-    // header.
+    // because History is read-only, while the queue and playlists move tandas
+    // by their header.
     WTrackTableView::mouseMoveEvent(pEvent); // clazy:exclude=skipped-base-method
 }
 
 void WTandaQueueView::dragEnterEvent(QDragEnterEvent* pEvent) {
-    if (pEvent->source() == this &&
+    if (isSearchedPlaylist()) {
+        pEvent->ignore();
+        return;
+    }
+    if (pEvent->source() == this && canEditTandaPositions() &&
             !tandaIdFromMimeData(pEvent->mimeData()).isNull()) {
         pEvent->acceptProposedAction();
         return;
@@ -190,7 +233,11 @@ void WTandaQueueView::dragEnterEvent(QDragEnterEvent* pEvent) {
 }
 
 void WTandaQueueView::dragMoveEvent(QDragMoveEvent* pEvent) {
-    if (pEvent->source() == this &&
+    if (isSearchedPlaylist()) {
+        pEvent->ignore();
+        return;
+    }
+    if (pEvent->source() == this && canEditTandaPositions() &&
             !tandaIdFromMimeData(pEvent->mimeData()).isNull()) {
         pEvent->acceptProposedAction();
         return;
@@ -199,9 +246,18 @@ void WTandaQueueView::dragMoveEvent(QDragMoveEvent* pEvent) {
 }
 
 void WTandaQueueView::dropEvent(QDropEvent* pEvent) {
+    if (isSearchedPlaylist()) {
+        pEvent->ignore();
+        return;
+    }
     const QUuid id = tandaIdFromMimeData(pEvent->mimeData());
     if (pEvent->source() != this || id.isNull()) {
         WTandaView::dropEvent(pEvent);
+        return;
+    }
+    TandaEditor* pEditor = editor();
+    if (!pEditor || !canEditTandaPositions()) {
+        pEvent->ignore();
         return;
     }
 
@@ -216,7 +272,7 @@ void WTandaQueueView::dropEvent(QDropEvent* pEvent) {
         return;
     }
     QString error;
-    if (!m_pAutoDJFeature->moveTanda(id, destination, &error) &&
+    if (!pEditor->moveTanda(id, destination, &error) &&
             !error.isEmpty()) {
         showError(error);
     }
@@ -224,11 +280,32 @@ void WTandaQueueView::dropEvent(QDropEvent* pEvent) {
 }
 
 void WTandaQueueView::keyPressEvent(QKeyEvent* pEvent) {
+    if (isSearchedPlaylist() && pEvent->key() == kPropertiesShortcutKey &&
+            (pEvent->modifiers() & kPropertiesShortcutModifier)) {
+        pEvent->accept();
+        return;
+    }
+    if (isSearchedPlaylist() && pEvent->modifiers().testFlag(Qt::AltModifier)) {
+        switch (pEvent->key()) {
+        case Qt::Key_Up:
+        case Qt::Key_Down:
+        case Qt::Key_PageUp:
+        case Qt::Key_PageDown:
+        case Qt::Key_Home:
+        case Qt::Key_End:
+            // The keyboard moves of WTrackTableView: refused here, as drags.
+            pEvent->accept();
+            return;
+        default:
+            break;
+        }
+    }
     TandaQueueModel* pModel = tandaModel();
     const QModelIndex current = currentIndex();
-    if (pModel && current.isValid() && pModel->isHeaderRow(current.row())) {
+    if (pModel && editor() && current.isValid() && pModel->isHeaderRow(current.row())) {
         const QUuid id = pModel->tandaIdForRow(current.row());
-        if (pEvent->modifiers().testFlag(Qt::AltModifier) &&
+        if (canEditTandaPositions() &&
+                pEvent->modifiers().testFlag(Qt::AltModifier) &&
                 (pEvent->key() == Qt::Key_Up ||
                         pEvent->key() == Qt::Key_Down)) {
             setContextTanda(id);
@@ -323,7 +400,13 @@ void WTandaQueueView::paintEvent(QPaintEvent* pEvent) {
 
 void WTandaQueueView::prepareTrackMenu(
         WTrackMenu* pTrackMenu, const QModelIndexList& indices) {
-    if (!tandaModel()) {
+    if (!tandaModel() || !editor()) {
+        // The library pane shows many lists in turn: hide the tanda items left
+        // from an editable one.
+        for (QAction* pAction : std::as_const(m_classifyActions)) {
+            pAction->setVisible(false);
+        }
+        m_pTandaSeparator->setVisible(false);
         return;
     }
     const QList<QAction*> actions = pTrackMenu->actions();
@@ -387,6 +470,15 @@ bool WTandaQueueView::overrideHideRemoveConfirmationText(
         return false;
     }
     *pTitle = tr("Confirm tanda removal");
+    const TandaEditor* pEditor = editor();
+    if (pEditor && !pEditor->isAutoDJQueue()) {
+        *pMessage = tandaCount > 1
+                ? tr("Are you sure you want to remove the selected tandas and "
+                     "their tracks from the playlist?")
+                : tr("Are you sure you want to remove this tanda and its tracks "
+                     "from the playlist?");
+        return true;
+    }
     *pMessage = tandaCount > 1
             ? tr("Are you sure you want to remove the selected tandas and their "
                  "tracks from the queue?")
@@ -422,11 +514,12 @@ QVector<int> WTandaQueueView::selectedQueuePositions(bool* pAllLeaves) const {
 }
 
 bool WTandaQueueView::canClassifySelection() const {
-    if (selectedRowsAreHeaders()) {
+    if (selectedRowsAreHeaders() || !canEditTandaPositions()) {
         return false;
     }
     TandaQueueModel* pModel = tandaModel();
-    if (!pModel) {
+    const TandaQueueState* pState = tandaState();
+    if (!pModel || !pState) {
         return false;
     }
     bool allLeaves = false;
@@ -442,7 +535,7 @@ bool WTandaQueueView::canClassifySelection() const {
         // A cortina in the selection does not hide the action: making the
         // tanda explains the mark and offers to clear it (classifySelection).
         if ((index > 0 && position != positions.at(index - 1) + 1) ||
-                m_pAutoDJFeature->tandaQueueState()->spanAtPosition(position)) {
+                pState->spanAtPosition(position)) {
             return false;
         }
     }
@@ -481,11 +574,12 @@ bool WTandaQueueView::selectionContainsTandaLeaves() const {
     }
     bool allLeaves = false;
     const QVector<int> positions = selectedQueuePositions(&allLeaves);
-    if (!allLeaves) {
+    const TandaQueueState* pState = tandaState();
+    if (!allLeaves || !pState) {
         return false;
     }
     for (int position : positions) {
-        if (m_pAutoDJFeature->tandaQueueState()->spanAtPosition(position)) {
+        if (pState->spanAtPosition(position)) {
             return true;
         }
     }
@@ -522,10 +616,12 @@ void WTandaQueueView::classifySelection(TandaType type) {
             CortinaRegistry::instance().unmark(pTrack->getId());
         }
     }
+    TandaEditor* pEditor = editor();
+    if (!pEditor) {
+        return;
+    }
     QString error;
-    if (m_pAutoDJFeature->makeTanda(
-                                selectedQueuePositions(), type, &error)
-                    .isNull() &&
+    if (pEditor->makeTanda(selectedQueuePositions(), type, &error).isNull() &&
             !error.isEmpty()) {
         showError(error);
     }
@@ -533,27 +629,30 @@ void WTandaQueueView::classifySelection(TandaType type) {
 
 void WTandaQueueView::setContextTanda(const QUuid& id) {
     m_contextTandaId = id;
-    const TandaSpan* pSpan =
-            m_pAutoDJFeature->tandaQueueState()->spanById(id);
+    const TandaQueueState* pState = tandaState();
+    const TandaSpan* pSpan = pState ? pState->spanById(id) : nullptr;
     m_pToggleCollapsedAction->setText(toggleText(id));
-    TandaQueueModel* pModel = tandaModel();
-    m_pRemoveAction->setEnabled(pModel && !pModel->isLocked());
-    m_pMoveUpAction->setEnabled(pSpan && pSpan->anchorPosition > 1);
-    m_pMoveDownAction->setEnabled(pSpan &&
+    const bool editable = pSpan && !isShownListLocked();
+    m_pChangeTandaTypeMenu->menuAction()->setEnabled(editable);
+    m_pRenameAction->setEnabled(editable);
+    m_pUngroupAction->setEnabled(editable);
+    m_pRemoveAction->setEnabled(editable);
+    const bool movable = pSpan && canEditTandaPositions();
+    m_pMoveUpAction->setEnabled(movable && pSpan->anchorPosition > 1);
+    m_pMoveDownAction->setEnabled(movable &&
             pSpan->anchorPosition + pSpan->members.size() - 1 <
-                    m_pAutoDJFeature->tandaQueueState()->queueSnapshot().size());
+                    pState->queueSnapshot().size());
 }
 
 int WTandaQueueView::destinationAnchorForDrop(
         const QPoint& position, const QUuid& id) const {
     TandaQueueModel* pModel = tandaModel();
-    const TandaSpan* pSpan =
-            m_pAutoDJFeature->tandaQueueState()->spanById(id);
+    const TandaQueueState* pState = tandaState();
+    const TandaSpan* pSpan = pState ? pState->spanById(id) : nullptr;
     if (!pModel || !pSpan) {
         return -1;
     }
-    const int queueSize =
-            m_pAutoDJFeature->tandaQueueState()->queueSnapshot().size();
+    const int queueSize = static_cast<int>(pState->queueSnapshot().size());
     const int length = pSpan->members.size();
     int row = rowAt(position.y());
     if (row < 0) {
@@ -567,8 +666,7 @@ int WTandaQueueView::destinationAnchorForDrop(
         return queueSize - length + 1;
     }
     if (pModel->isHeaderRow(row)) {
-        const TandaSpan* pTarget = m_pAutoDJFeature->tandaQueueState()->spanById(
-                pModel->tandaIdForRow(row));
+        const TandaSpan* pTarget = pState->spanById(pModel->tandaIdForRow(row));
         return pTarget ? pTarget->anchorPosition : -1;
     }
     const int sourceRow = pModel->sourceRowForVisibleRow(row);
@@ -576,13 +674,14 @@ int WTandaQueueView::destinationAnchorForDrop(
 }
 
 void WTandaQueueView::moveContextTanda(bool up) {
-    if (m_contextTandaId.isNull()) {
+    TandaEditor* pEditor = editor();
+    if (!pEditor || m_contextTandaId.isNull() || !canEditTandaPositions()) {
         return;
     }
     QString error;
     const bool moved = up
-            ? m_pAutoDJFeature->moveTandaUp(m_contextTandaId, &error)
-            : m_pAutoDJFeature->moveTandaDown(m_contextTandaId, &error);
+            ? pEditor->moveTandaUp(m_contextTandaId, &error)
+            : pEditor->moveTandaDown(m_contextTandaId, &error);
     if (!moved && !error.isEmpty()) {
         showError(error);
     }
@@ -610,7 +709,8 @@ void WTandaQueueView::selectTandaHeader(const QUuid& id) {
 
 void WTandaQueueView::renameContextTanda() {
     TandaQueueModel* pModel = tandaModel();
-    if (pModel == nullptr || m_contextTandaId.isNull()) {
+    if (pModel == nullptr || m_contextTandaId.isNull() || !editor() ||
+            isShownListLocked()) {
         return;
     }
     // Prefill the full "label - N track(s)" summary but preselect only the
@@ -641,6 +741,15 @@ void WTandaQueueView::showTandaHeaderMenu(
     if (id.isNull()) {
         return;
     }
+    TandaEditor* pEditor = editor();
+    if (!pEditor) {
+        if (isSearchedPlaylist()) {
+            return;
+        }
+        // Read-only, such as a History session.
+        WTandaView::showTandaHeaderMenu(globalPos, id);
+        return;
+    }
     setContextTanda(id);
     QMenu menu(this);
     menu.setObjectName(QStringLiteral("AutoDJContextMenu"));
@@ -665,7 +774,7 @@ void WTandaQueueView::showTandaHeaderMenu(
     menu.addAction(m_pMoveDownAction);
     // Same reset offered on loose tracks (WTrackMenu), so a tanda header is not a
     // dead spot for it. Gated to Tango/stopped/not-LIVE/idle by the helper.
-    if (mixxx::canResetAutoDJQueueState()) {
+    if (pEditor->isAutoDJQueue() && mixxx::canResetAutoDJQueueState()) {
         menu.addSeparator();
         QAction* pReset =
                 menu.addAction(tr("Eject decks and reset TangoQ state"));

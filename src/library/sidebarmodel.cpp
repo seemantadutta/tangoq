@@ -274,8 +274,17 @@ QVariant SidebarModel::data(const QModelIndex& index, int role) const {
 
         switch (role) {
         case Qt::DisplayRole:
+            // Keep the lock icon and the underlying name independent of search.
+            if (!pTreeItem->searchText().isEmpty()) {
+                return QStringLiteral("\U0001F50D %1").arg(pTreeItem->getLabel());
+            }
             return pTreeItem->getLabel();
         case Qt::ToolTipRole: {
+            if (!pTreeItem->searchText().isEmpty()) {
+                return QStringLiteral("<qt>%1<br>%2</qt>")
+                        .arg(pTreeItem->getLabel().toHtmlEscaped(),
+                                tr("Search: %1").arg(pTreeItem->searchText()).toHtmlEscaped());
+            }
             if (CmdlineArgs::Instance().getDeveloper()) {
                 // Display the internal data for debugging
                 return pTreeItem->getData();

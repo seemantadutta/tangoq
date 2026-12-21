@@ -41,6 +41,10 @@ class BasePlaylistFeature : public BaseTrackSetFeature {
   public slots:
     void activateChild(const QModelIndex& index) override;
     virtual void activatePlaylist(int playlistId);
+    /// The model the library pane shows for this playlist, after
+    /// m_pPlaylistTableModel has selected it. PlaylistFeature wraps it to show
+    /// tandas.
+    virtual QAbstractItemModel* trackModelForPlaylist(int playlistId);
     virtual void htmlLinkClicked(const QUrl& link);
 
     virtual void slotPlaylistTableChanged(int playlistId) = 0;

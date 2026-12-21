@@ -3305,6 +3305,7 @@ QMenu#AutoDJContextMenu::item:focus {
 #MainMenu::item:disabled,
 #MainMenu QMenu::item:disabled,
 WLibrarySidebar QMenu::item:disabled,
+QMenu#AutoDJContextMenu::item:disabled,
 WLibraryTextBrowser QMenu::item:disabled,
 WTrackMenu::item:disabled,
 WTrackMenu QMenu::item:disabled,

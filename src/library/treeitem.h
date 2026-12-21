@@ -112,6 +112,13 @@ class TreeItem final {
         return m_data;
     }
 
+    void setSearchText(const QString& text) {
+        m_searchText = text;
+    }
+    const QString& searchText() const {
+        return m_searchText;
+    }
+
     void setIcon(const QIcon& icon) {
         m_icon = icon;
     }
@@ -144,6 +151,7 @@ class TreeItem final {
     QList<TreeItem*> m_children; // owned child items
 
     QString m_label;
+    QString m_searchText;
     QVariant m_data;
     QIcon m_icon;
     bool m_bold;

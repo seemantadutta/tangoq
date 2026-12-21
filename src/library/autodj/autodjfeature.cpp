@@ -205,20 +205,6 @@ AutoDJFeature::~AutoDJFeature() {
     delete m_pAutoDJProcessor;
 }
 
-QUuid AutoDJFeature::makeTanda(const QVector<int>& oneBasedPositions,
-        TandaType type,
-        QString* pError) {
-    return m_pTandaQueueState->classify(oneBasedPositions, type, pError);
-}
-
-bool AutoDJFeature::ungroupTanda(const QUuid& id) {
-    return m_pTandaQueueState->ungroup(id);
-}
-
-bool AutoDJFeature::changeTandaType(const QUuid& id, TandaType type) {
-    return m_pTandaQueueState->changeType(id, type);
-}
-
 bool AutoDJFeature::moveTanda(
         const QUuid& id, int newAnchorPosition, QString* pError) {
     const TandaSpan* pSpan = m_pTandaQueueState->spanById(id);
@@ -277,44 +263,6 @@ QString AutoDJFeature::playingTrackIsFixedMessage() {
             "while the set is running.");
 }
 
-bool AutoDJFeature::moveTandaUp(const QUuid& id, QString* pError) {
-    const TandaSpan* pSpan = m_pTandaQueueState->spanById(id);
-    if (!pSpan || pSpan->anchorPosition <= 1) {
-        if (pError) {
-            *pError = tr("The tanda is already at the top of the queue.");
-        }
-        return false;
-    }
-    int destination = pSpan->anchorPosition - 1;
-    if (const TandaSpan* pPrevious =
-                    m_pTandaQueueState->spanAtPosition(destination)) {
-        destination = pPrevious->anchorPosition;
-    }
-    return moveTanda(id, destination, pError);
-}
-
-bool AutoDJFeature::moveTandaDown(const QUuid& id, QString* pError) {
-    const TandaSpan* pSpan = m_pTandaQueueState->spanById(id);
-    if (!pSpan) {
-        if (pError) {
-            *pError = tr("That tanda is no longer in the queue.");
-        }
-        return false;
-    }
-    const int after = pSpan->anchorPosition + pSpan->members.size();
-    if (after > m_pTandaQueueState->queueSnapshot().size()) {
-        if (pError) {
-            *pError = tr("The tanda is already at the bottom of the queue.");
-        }
-        return false;
-    }
-    int destination = pSpan->anchorPosition + 1;
-    if (const TandaSpan* pNext = m_pTandaQueueState->spanAtPosition(after)) {
-        destination = pSpan->anchorPosition + pNext->members.size();
-    }
-    return moveTanda(id, destination, pError);
-}
-
 QString AutoDJFeature::libraryStyleSheet() const {
     // The skin applies the library stylesheet (track-table colors, header
     // styling, alternating rows, etc.) to the WLibrary widget. Copy it onto the
@@ -350,13 +298,14 @@ QDockWidget* AutoDJFeature::createAutoDJDockWidget(QWidget* parent) {
     // A second view onto the shared, live Auto DJ queue model, so it stays in
     // sync with the docked Auto DJ view (including the Tango cursor highlight).
     auto* pTrackTableView =
-            new WTandaQueueView(pDock, m_pConfig, m_pLibrary, 1.0, this);
+            new WTandaQueueView(pDock, m_pConfig, m_pLibrary, 1.0);
     auto* pTandaQueueModel = new TandaQueueModel(
             m_pAutoDJProcessor->getTableModel(),
             m_pTandaQueueState.get(),
             m_pAutoDJProcessor,
             pTrackTableView,
             TandaColorPalette::shared(m_pConfig));
+    pTandaQueueModel->setEditor(this);
     pTrackTableView->loadTrackModel(pTandaQueueModel);
     connect(pTrackTableView,
             &WTrackTableView::loadTrack,

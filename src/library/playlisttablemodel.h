@@ -16,6 +16,8 @@ class PlaylistTableModel final : public TrackSetTableModel {
             bool keepHiddenTracks = false);
     ~PlaylistTableModel() final = default;
 
+    void search(const QString& searchText) override;
+    QString searchForPlaylist(int playlistId) const;
     void selectPlaylist(int playlistId = -1 /* kInvalidPlaylistId */);
     int getPlaylist() const {
         return m_iPlaylistId;
@@ -63,6 +65,7 @@ class PlaylistTableModel final : public TrackSetTableModel {
     void playlistsChanged(const QSet<int>& playlistIds);
 
   signals:
+    void playlistSearchChanged(int playlistId);
     void firstTrackChanged();
 
   private:

@@ -401,6 +401,11 @@ int BaseSqlTableModel::columnIndexFromSortColumnId(TrackModel::SortColumnId colu
 }
 
 TrackModel::SortColumnId BaseSqlTableModel::sortColumnIdFromColumnIndex(int index) const {
+    // TangoQ: the Preview column does not sort. In stock Mixxx it shuffles the
+    // list, which is no use when building tango sets (decided 2026-12-05).
+    if (index == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_PREVIEW)) {
+        return TrackModel::SortColumnId::Invalid;
+    }
     return m_sortColumnIdByColumnIndex.value(index, TrackModel::SortColumnId::Invalid);
 }
 
@@ -524,8 +529,9 @@ void BaseSqlTableModel::setSort(int column, Qt::SortOrder order) {
     if (column > 0 && column < m_tableColumns.size()) {
         // Table sorting, no history
         if (column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_PREVIEW)) {
-            // Random sort easter egg
-            m_tableOrderBy = "ORDER BY RANDOM()";
+            // TangoQ: no random sort (see sortColumnIdFromColumnIndex). Only an
+            // order saved by an older version gets here; keep the stored order.
+            m_tableOrderBy.clear();
         } else {
             m_tableOrderBy = "ORDER BY ";
             QString field = m_tableColumns[column];
@@ -542,9 +548,6 @@ void BaseSqlTableModel::setSort(int column, Qt::SortOrder order) {
             if (sc.m_column < m_tableColumns.size()) {
                 if (sc.m_column == kIdColumn) {
                     sort_field = m_trackSource->columnSortForFieldIndex(kIdColumn);
-                } else if (sc.m_column ==
-                        fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_PREVIEW)) {
-                    sort_field = "RANDOM()";
                 } else {
                     // we can't sort by other table columns here since primary sort is a track
                     // column: skip
