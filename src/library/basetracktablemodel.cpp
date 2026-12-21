@@ -444,6 +444,7 @@ void BaseTrackTableModel::togglePauseAfterRow(int row) {
                 rawSiblingValue(index(row, 0), ColumnCache::COLUMN_LIBRARYTABLE_ID));
         m_pauseAfterRows.insert(row, PauseMark{trackId, stableRowId(row)});
     }
+    emit pauseMarkEdited(stableRowId(row), isPauseAfterRow(row));
     emit pauseAfterRowsChanged();
     if (rowCount() > 0) {
         emit dataChanged(index(0, 0),
@@ -555,6 +556,7 @@ void BaseTrackTableModel::clearPauseAfterRow(int row) {
         // Nothing was marked on this row, so there is nothing to announce.
         return;
     }
+    emit pauseMarkEdited(stableRowId(row), isPauseAfterRow(row));
     emit pauseAfterRowsChanged();
     if (rowCount() > 0) {
         emit dataChanged(index(0, 0),

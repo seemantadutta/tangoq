@@ -1,5 +1,7 @@
 #include "library/playlisttablemodel.h"
 
+#include <QSqlQuery>
+
 #include "library/autodj/tandaqueuestate.h"
 #include "library/dao/playlistdao.h"
 #include "library/dao/trackschema.h"
@@ -334,6 +336,50 @@ void PlaylistTableModel::moveTrack(const QModelIndex& sourceIndex,
     if (oldPosition == 1 || newPosition == 1) {
         emit firstTrackChanged();
     }
+}
+
+void PlaylistTableModel::restoreQueuePauses() {
+    const auto database = m_pTrackCollectionManager->internalCollection()->database();
+    QSqlQuery query(database);
+    if (!database.tables().contains(QStringLiteral("tangoq_pause"))) {
+        return;
+    }
+    // PlaylistTracks ids may be reused. Remove a mark with its entry, even
+    // if a queue is cleared and refilled in one transaction. SchemaManager
+    // splits SQL at every semicolon, so install the trigger here.
+    if (!query.exec(QStringLiteral(
+                "CREATE TRIGGER IF NOT EXISTS tangoq_pause_removed AFTER DELETE ON PlaylistTracks "
+                "BEGIN DELETE FROM tangoq_pause WHERE entry_id = OLD.id; END"))) {
+        qWarning() << "Could not install queue pause cleanup";
+        return;
+    }
+    query.prepare(QStringLiteral(
+            "SELECT entry_id FROM tangoq_pause JOIN PlaylistTracks "
+            "ON PlaylistTracks.id = entry_id WHERE playlist_id = ?"));
+    query.addBindValue(m_iPlaylistId);
+    if (!query.exec()) {
+        qWarning() << "Queue pauses will only last for this run";
+        return;
+    }
+    while (query.next()) {
+        const int row = rowForStableRowId(query.value(0).toInt());
+        if (row >= 0 && !isPauseAfterRow(row)) {
+            togglePauseAfterRow(row);
+        }
+    }
+    connect(this, &BaseTrackTableModel::pauseMarkEdited, this, [database](int entry, bool marked) {
+        if (entry < 0) {
+            return;
+        }
+        QSqlQuery change(database);
+        change.prepare(marked
+                        ? QStringLiteral("INSERT OR IGNORE INTO tangoq_pause (entry_id) VALUES (?)")
+                        : QStringLiteral("DELETE FROM tangoq_pause WHERE entry_id = ?"));
+        change.addBindValue(entry);
+        if (!change.exec()) {
+            qWarning() << "Could not save queue pause";
+        }
+    });
 }
 
 int PlaylistTableModel::stableRowId(int row) const {

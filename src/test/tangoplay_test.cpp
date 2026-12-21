@@ -588,6 +588,38 @@ TEST_F(TangoPlayTest, ResumeUsesExactDuplicateAndOnlyRestoresLiveAfterCrash) {
     EXPECT_FALSE(played());
 }
 
+TEST_F(TangoPlayTest, ResumeMarksSurviveReopeningAndCanBeRemoved) {
+    auto& registry = PerformanceRegistry::instance();
+    registry.attachDatabase(database());
+    registry.mark(m_pFirst->getId());
+    registry.detachDatabase();
+    registry.unmark(m_pFirst->getId());
+    registry.attachDatabase(database());
+    EXPECT_TRUE(registry.contains(m_pFirst->getId()));
+    registry.unmark(m_pFirst->getId());
+    registry.attachDatabase(database());
+    EXPECT_FALSE(registry.contains(m_pFirst->getId()));
+    registry.detachDatabase();
+}
+
+TEST_F(TangoPlayTest, ResumePauseBelongsToOneQueueEntry) {
+    const int queue = playlistDao().createPlaylist(QStringLiteral("Queue"));
+    ASSERT_TRUE(playlistDao().appendTrackToPlaylist(m_pFirst->getId(), queue));
+    ASSERT_TRUE(playlistDao().appendTrackToPlaylist(m_pFirst->getId(), queue));
+    for (int run = 0; run < 3; ++run) {
+        PlaylistTableModel model(nullptr, trackCollectionManager(), "mixxx.db.model.queue", true);
+        model.selectPlaylist(queue);
+        model.select();
+        model.setShowCortinaMarks(true);
+        model.restoreQueuePauses();
+        EXPECT_FALSE(model.isPauseAfterRow(0));
+        EXPECT_EQ(run == 1, model.isPauseAfterRow(1));
+        if (run < 2) {
+            model.togglePauseAfterRow(1);
+        }
+    }
+}
+
 TEST_F(TangoPlayTest, ResumeAfterRemovingEntryUsesNearestCopyThenFallsBackSafely) {
     const int session = newSession(QDateTime::currentDateTimeUtc());
     logPlay(session, tangoplay::describe(m_pFirst, 3, nullptr, false));
