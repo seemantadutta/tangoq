@@ -76,6 +76,10 @@ void WTrackProperty::setup(const QDomNode& node, const SkinContext& context) {
                 &PerformanceRegistry::performanceMarksChanged,
                 this,
                 &WTrackProperty::updateLabel);
+        connect(&PerformanceRegistry::instance(),
+                &PerformanceRegistry::deckMarksChanged,
+                this,
+                &WTrackProperty::updateLabel);
         m_pKeepQueue = make_parented<ControlProxy>(
                 ConfigKey(QStringLiteral("[AutoDJ]"), QStringLiteral("keep_queue")),
                 this);
@@ -216,7 +220,7 @@ bool WTrackProperty::showsPerformanceMark() const {
     if (!m_pCurrentTrack || !m_pKeepQueue || !m_pKeepQueue->toBool()) {
         return false;
     }
-    return PerformanceRegistry::instance().contains(m_pCurrentTrack->getId());
+    return PerformanceRegistry::instance().onDeck(m_group, m_pCurrentTrack->getId());
 }
 
 const QString WTrackProperty::getPropertyStringFromTrack(QString& property) const {

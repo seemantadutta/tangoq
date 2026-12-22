@@ -27,6 +27,8 @@ class QueueResume {
     // the queue model and both decks are available.
     void begin();
     Point resolve(const PlaylistTableModel& model);
+    // Only the first start of the exact interrupted entry continues a play.
+    bool consumeReplay(const PlaylistTableModel& model, int row, int session);
     void finish() const;
     void save(const PlaylistTableModel& model, int row, int session, bool live, bool waiting);
     void waitFor(const PlaylistTableModel& model, int row, bool live);
@@ -36,5 +38,6 @@ class QueueResume {
   private:
     SettingsDAO m_settings;
     int m_session = -1;
+    int m_replayEntry = -1;
     bool m_restoreLive = false;
 };

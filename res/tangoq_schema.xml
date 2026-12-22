@@ -118,4 +118,15 @@ Statements are split on semicolons, so do not use them anywhere else.
       );
     </sql>
   </revision>
+  <revision version="6" min_compatible="1">
+    <description>Scope performance marks and their pauses to queue entries.</description>
+    <sql>
+      DROP TABLE IF EXISTS tangoq_performance;
+      CREATE TABLE tangoq_performance (
+        entry_id INTEGER PRIMARY KEY,
+        pause_before INTEGER NOT NULL,
+        pause_after INTEGER NOT NULL
+      );
+    </sql>
+  </revision>
 </schema>

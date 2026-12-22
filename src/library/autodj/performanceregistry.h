@@ -7,43 +7,51 @@
 
 #pragma once
 
+#include <QHash>
 #include <QObject>
-#include <QSet>
+#include <QPointer>
 #include <QSqlDatabase>
 
 #include "track/trackid.h"
 
-/// A performance belongs to the track, even across restarts. Without
-/// the TangoQ schema the marks remain available for the current run.
+class BaseTrackTableModel;
+
+// Performance pauses belong to the performance entry. An announcement at
+// the same boundary has its own lifetime in the queue's explicit pause map.
 class PerformanceRegistry : public QObject {
     Q_OBJECT
   public:
     static PerformanceRegistry& instance();
-
-    bool contains(TrackId trackId) const {
-        return m_trackIds.contains(trackId);
-    }
-
-    void mark(TrackId trackId);
-    void unmark(TrackId trackId);
-
-    /// Replaces the marks in memory with the ones saved in the database, and
-    /// saves every change from now on.
-    void attachDatabase(const QSqlDatabase& database);
-    /// Stops saving changes, e.g. before the database closes. The marks in
-    /// memory are kept.
+    void attachDatabase(const QSqlDatabase& database, BaseTrackTableModel* queue);
     void detachDatabase();
+    void clear();
+    void mark(BaseTrackTableModel* queue, int row);
+    void unmark(int row);
+    void unmarkTrack(TrackId track);
+    bool contains(const BaseTrackTableModel* queue, int row) const;
+    bool contains(int row, TrackId track) const;
+    bool pausesAfter(const BaseTrackTableModel* queue, int row) const;
+    void consumePause(const BaseTrackTableModel* queue, int row);
+    void setDeckRows(const QHash<QString, int>& rows);
+    bool onDeck(const QString& group, TrackId track) const;
 
   signals:
-    // Emitted whenever the set of tagged tracks changes, so views showing the
-    // performance styling can repaint.
     void performanceMarksChanged();
+    void deckMarksChanged();
 
   private:
     PerformanceRegistry() = default;
-
-    void save(TrackId trackId, bool marked);
-
-    QSet<TrackId> m_trackIds;
+    struct Mark {
+        int entry;
+        TrackId track;
+        bool before;
+        bool after;
+    };
+    void bindQueue(BaseTrackTableModel* queue);
+    void reanchor();
+    void save(const Mark& mark);
+    QPointer<BaseTrackTableModel> m_queue;
+    QHash<int, Mark> m_rows;
+    QHash<QString, int> m_deckRows;
     QSqlDatabase m_database;
 };

@@ -1202,8 +1202,7 @@ void WTrackMenu::updateMenus() {
                     allValid = false;
                     break;
                 }
-                if (!PerformanceRegistry::instance().contains(
-                            pTableModel->getTrackId(baseIndex))) {
+                if (!pTableModel->isPerformanceRow(baseIndex.row())) {
                     allPerformances = false;
                 }
             }
@@ -3291,7 +3290,7 @@ void WTrackMenu::slotAddToAutoDJCortina() {
     const TrackIdList trackIds = getTrackIds();
     for (const auto& trackId : trackIds) {
         // A track is a cortina or a performance track, never both.
-        PerformanceRegistry::instance().unmark(trackId);
+        PerformanceRegistry::instance().unmarkTrack(trackId);
         CortinaRegistry::instance().mark(trackId);
     }
 }
