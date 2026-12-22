@@ -18,12 +18,16 @@
 #include "library/autodj/performanceregistry.h"
 #include "library/autodj/tandaqueuemodel.h"
 #include "library/autodj/tandaqueuestate.h"
+#include "library/basetrackcache.h"
 #include "library/dao/playlistdao.h"
 #include "library/dao/settingsdao.h"
+#include "library/dao/trackschema.h"
 #include "library/librarytablemodel.h"
 #include "library/playlisttablemodel.h"
 #include "library/sidebarmodel.h"
 #include "library/trackcollection.h"
+#include "library/trackset/crate/crate.h"
+#include "library/trackset/crate/cratetablemodel.h"
 #include "library/treeitem.h"
 #include "library/treeitemmodel.h"
 #include "mixer/playerinfo.h"
@@ -862,4 +866,177 @@ TEST_F(PlaylistTandaEditorTest, CortinasNextToEachOtherAreFineInAPlaylist) {
     CortinaRegistry::instance().unmark(m_c);
     CortinaRegistry::instance().unmark(m_d);
     EXPECT_FALSE(problem);
+}
+
+// The cortina mark belongs to the track, so the library shows it, too.
+
+class LibraryCortinaTest : public PlaylistTandaEditorTest {
+  protected:
+    LibraryCortinaTest()
+            : m_keepQueue(ConfigKey(QStringLiteral("[AutoDJ]"),
+                      QStringLiteral("keep_queue"))) {
+        m_keepQueue.set(1.0);
+    }
+
+    void SetUp() override {
+        PlaylistTandaEditorTest::SetUp();
+        // The library gets its titles from this cache.
+        const QString view = QStringLiteral("cortina_test_view");
+        QSqlQuery query(db());
+        ASSERT_TRUE(query.exec(QStringLiteral(
+                "CREATE TEMPORARY VIEW %1 AS SELECT library.id, library.artist, "
+                "library.title FROM library")
+                        .arg(view)));
+        m_pCache = QSharedPointer<BaseTrackCache>::create(internalCollection(),
+                view,
+                LIBRARYTABLE_ID,
+                QStringList{LIBRARYTABLE_ID, LIBRARYTABLE_ARTIST, LIBRARYTABLE_TITLE},
+                QStringList{LIBRARYTABLE_TITLE},
+                false);
+        internalCollection()->connectTrackSource(m_pCache);
+    }
+
+    void TearDown() override {
+        for (const TrackId& trackId : {m_a, m_b, m_c, m_d}) {
+            CortinaRegistry::instance().unmark(trackId);
+        }
+        internalCollection()->disconnectTrackSource();
+        PlaylistTandaEditorTest::TearDown();
+    }
+
+    static int rowOf(const BaseSqlTableModel& model, TrackId trackId) {
+        const QVector<int> rows = model.getTrackRows(trackId);
+        EXPECT_EQ(1, rows.size());
+        return rows.value(0, -1);
+    }
+
+    static QModelIndex titleOf(const BaseSqlTableModel& model, TrackId trackId) {
+        const int column = model.fieldIndex(LIBRARYTABLE_TITLE);
+        EXPECT_GE(column, 0);
+        return model.index(rowOf(model, trackId), column);
+    }
+
+    static void expectMarked(const BaseSqlTableModel& model, TrackId trackId) {
+        const QModelIndex title = titleOf(model, trackId);
+        EXPECT_EQ(QColor(0x33, 0x88, 0xff),
+                title.data(Qt::ForegroundRole).value<QColor>());
+        const QString plain = title.data(Qt::EditRole).toString();
+        EXPECT_FALSE(plain.contains(QStringLiteral("CORTINA")))
+                << "the stored title is untouched";
+        EXPECT_EQ(QStringLiteral("[-- CORTINA --] ") + plain, title.data().toString());
+    }
+
+    static void expectPlain(const BaseSqlTableModel& model, TrackId trackId) {
+        const QModelIndex title = titleOf(model, trackId);
+        EXPECT_NE(QColor(0x33, 0x88, 0xff),
+                title.data(Qt::ForegroundRole).value<QColor>());
+        EXPECT_EQ(title.data(Qt::EditRole).toString(), title.data().toString());
+    }
+
+    /// The menu for these tracks. Finds an action by its text.
+    std::unique_ptr<WTrackMenu> menuFor(
+            LibraryTableModel* pModel, const QList<TrackId>& trackIds) {
+        auto pMenu = std::make_unique<WTrackMenu>(
+                nullptr, config(), nullptr, WTrackMenu::Feature::AutoDJ, pModel);
+        QModelIndexList indexes;
+        for (const TrackId& trackId : trackIds) {
+            indexes.append(titleOf(*pModel, trackId));
+        }
+        pMenu->loadTrackModelIndices(indexes);
+        return pMenu;
+    }
+
+    static QAction* visibleAction(const WTrackMenu& menu, const char* pText) {
+        const QList<QAction*> actions = menu.actions();
+        for (QAction* pAction : actions) {
+            if (pAction->isVisible() && pAction->text() == WTrackMenu::tr(pText)) {
+                return pAction;
+            }
+        }
+        return nullptr;
+    }
+
+  private:
+    ControlObject m_keepQueue;
+    QSharedPointer<BaseTrackCache> m_pCache;
+};
+
+TEST_F(LibraryCortinaTest, TheLibraryShowsWhichTracksAreCortinas) {
+    CortinaRegistry::instance().mark(m_a);
+    LibraryTableModel library(nullptr, trackCollectionManager(), "cortina_library");
+    library.select();
+    expectMarked(library, m_a);
+    expectPlain(library, m_b);
+
+    // A change shows at once, without loading the list again.
+    QSignalSpy changed(&library, &QAbstractItemModel::dataChanged);
+    CortinaRegistry::instance().mark(m_b);
+    EXPECT_GE(changed.count(), 1);
+    expectMarked(library, m_b);
+    CortinaRegistry::instance().unmark(m_a);
+    expectPlain(library, m_a);
+}
+
+TEST_F(LibraryCortinaTest, ACrateShowsWhichTracksAreCortinas) {
+    Crate crate;
+    crate.setName(QStringLiteral("Cortinas"));
+    CrateId crateId;
+    ASSERT_TRUE(internalCollection()->insertCrate(crate, &crateId));
+    ASSERT_TRUE(internalCollection()->addCrateTracks(crateId, {m_a, m_b}));
+    CortinaRegistry::instance().mark(m_a);
+    CrateTableModel model(nullptr, trackCollectionManager());
+    model.selectCrate(crateId);
+    model.select();
+    expectMarked(model, m_a);
+    expectPlain(model, m_b);
+}
+
+TEST_F(LibraryCortinaTest, AddAsCortinaIsOffWhenAllTracksAreCortinas) {
+    CortinaRegistry::instance().mark(m_a);
+    CortinaRegistry::instance().mark(m_b);
+    LibraryTableModel library(nullptr, trackCollectionManager(), "cortina_menu");
+    library.select();
+
+    auto pMenu = menuFor(&library, {m_a});
+    QAction* pAdd = visibleAction(*pMenu, "Add to TangoQ as Cortina");
+    ASSERT_NE(nullptr, pAdd);
+    EXPECT_FALSE(pAdd->isEnabled());
+
+    pMenu = menuFor(&library, {m_a, m_b});
+    pAdd = visibleAction(*pMenu, "Add to TangoQ as Cortinas");
+    ASSERT_NE(nullptr, pAdd);
+    EXPECT_FALSE(pAdd->isEnabled());
+
+    // A mixed selection still has tracks to mark.
+    pMenu = menuFor(&library, {m_a, m_c});
+    pAdd = visibleAction(*pMenu, "Add to TangoQ as Cortinas");
+    ASSERT_NE(nullptr, pAdd);
+    EXPECT_TRUE(pAdd->isEnabled());
+
+    pMenu = menuFor(&library, {m_c});
+    pAdd = visibleAction(*pMenu, "Add to TangoQ as Cortina");
+    ASSERT_NE(nullptr, pAdd);
+    EXPECT_TRUE(pAdd->isEnabled());
+}
+
+TEST_F(LibraryCortinaTest, TheLibraryMenuSetsAndClearsTheMark) {
+    LibraryTableModel library(nullptr, trackCollectionManager(), "cortina_toggle");
+    library.select();
+
+    auto pMenu = menuFor(&library, {m_a, m_b});
+    EXPECT_EQ(nullptr, visibleAction(*pMenu, "Set as Performance Tracks"))
+            << "performances belong to the queue";
+    QAction* pSet = visibleAction(*pMenu, "Set as Cortinas");
+    ASSERT_NE(nullptr, pSet);
+    pSet->trigger();
+    EXPECT_TRUE(CortinaRegistry::instance().contains(m_a));
+    EXPECT_TRUE(CortinaRegistry::instance().contains(m_b));
+    EXPECT_FALSE(CortinaRegistry::instance().contains(m_c));
+
+    pMenu = menuFor(&library, {m_a});
+    QAction* pClear = visibleAction(*pMenu, "Set as Track");
+    ASSERT_NE(nullptr, pClear);
+    pClear->trigger();
+    EXPECT_FALSE(CortinaRegistry::instance().contains(m_a));
+    EXPECT_TRUE(CortinaRegistry::instance().contains(m_b));
 }

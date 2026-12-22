@@ -12,6 +12,7 @@ LibraryTableModel::LibraryTableModel(QObject* parent,
         TrackCollectionManager* pTrackCollectionManager,
         const char* settingsNamespace)
         : BaseSqlTableModel(parent, pTrackCollectionManager, settingsNamespace) {
+    enableLibraryCortinaMarks();
     setTableModel();
 }
 
