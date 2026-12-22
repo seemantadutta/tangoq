@@ -202,10 +202,28 @@ jobs:
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
 
-      - name: "[macOS] install ccache and make"
+      - name: "[macOS] Set up the ccache binary"
+        id: macos_ccache
         if: runner.os == 'macOS'
+        shell: bash
         run: |
-          brew install ccache
+          # Homebrew may build dependencies from source on Intel runners.
+          # Use the official universal binary and keep uncached builds possible.
+          version=4.14.4
+          sha256=de1429cbcd37d761c5b01153aa99f6f7df7b9a6796d0bd6661bea72782954c72
+          package="ccache-$version-darwin"
+          url="https://github.com/ccache/ccache/releases/download/v$version/$package.tar.gz"
+          cd "$RUNNER_TEMP" || exit 1
+          if curl -fsSL --retry 2 --connect-timeout 10 --max-time 45 "$url" > "$package.tar.gz" &&
+             echo "$sha256  $package.tar.gz" | shasum -a 256 -c - &&
+             tar -xzf "$package.tar.gz" "$package/ccache" &&
+             "./$package/ccache" --version; then
+            echo "$RUNNER_TEMP/$package" >> "$GITHUB_PATH"
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Could not install verified ccache $version. Building without ccache."
+            echo "cmake_args=-DCCACHE_SUPPORT=OFF" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: "[macOS/Windows] Get build environment name"
         if: runner.os != 'Linux'
@@ -261,7 +279,7 @@ jobs:
           BUILDENV_RELEASE: TRUE
 
       - name: "[Ubuntu/macOS] Set up GitHub cache for ccache"
-        if: runner.os != 'windows'
+        if: runner.os == 'Linux' || steps.macos_ccache.outputs.enabled == 'true'
         uses: actions/cache@v5
         with:
           path: ${{ matrix.compiler_cache_path }}
@@ -276,7 +294,7 @@ jobs:
         run: |
           ${{ matrix.compiler_cache }} --zero-stats
           ${{ matrix.compiler_cache }} --max-size=2G
-        if: runner.os != 'windows'
+        if: runner.os == 'Linux' || steps.macos_ccache.outputs.enabled == 'true'
 
       - name: "Create build directory"
         run: mkdir build
@@ -284,6 +302,7 @@ jobs:
       - name: "Configure"
         run: >-
           cmake ${{ matrix.cmake_args }} ${{ env.CMAKE_ARGS_EXTRA }}
+          ${{ steps.macos_ccache.outputs.cmake_args }}
           -DCMAKE_BUILD_TYPE=RelWithDebInfo
           -DCMAKE_PREFIX_PATH="${{ env.CMAKE_PREFIX_PATH }}"
           -DWARNINGS_FATAL=ON
@@ -339,7 +358,7 @@ jobs:
           CCACHE_NOCOMPRESS: true
 
       - name: "[Ubuntu/macOS] Print compiler cache stats"
-        if: runner.os != 'windows'
+        if: runner.os == 'Linux' || steps.macos_ccache.outputs.enabled == 'true'
         run: |
           ${{ matrix.compiler_cache }} --show-stats
           ${{ matrix.compiler_cache }} --cleanup
