@@ -1,6 +1,7 @@
 #include "library/autodj/autodjprocessor.h"
 
 #include <QDebug>
+#include <QScopeGuard>
 #include <algorithm>
 #include <cmath>
 
@@ -323,6 +324,10 @@ AutoDJProcessor::AutoDJProcessor(
             &BaseTrackTableModel::pauseAfterRowsChanged,
             this,
             &AutoDJProcessor::updatePauseAfterDeckControl);
+    connect(m_pAutoDJTableModel.get(),
+            &BaseTrackTableModel::pauseAfterRowsChanged,
+            this,
+            &AutoDJProcessor::updatePlayingQueuePosition);
     connect(m_pAutoDJTableModel.get(),
             &QAbstractItemModel::rowsInserted,
             this,
@@ -1018,6 +1023,7 @@ AutoDJProcessor::AutoDJError AutoDJProcessor::toggleAutoDJ(bool enable) {
         // Track is available so GO
         m_enabledAutoDJ.setAndConfirm(1.0);
         qDebug() << "Auto DJ enabled";
+        forgetRemainingDeck();
 
         // Own the set-start timestamp with the Auto DJ session, not with its
         // dialog. The dialog can be destroyed and rebuilt during a skin change
@@ -1162,6 +1168,7 @@ AutoDJProcessor::AutoDJError AutoDJProcessor::toggleAutoDJ(bool enable) {
             // Move the crossfader away from the idle deck.
             setCrossfader(leftDeckPlaying ? -1.0 : 1.0);
         }
+        updatePlayingQueuePosition();
         emitAutoDJStateChanged(m_eState);
     } else { // Disable Auto DJ
         m_enabledAutoDJ.setAndConfirm(0.0);
@@ -1180,6 +1187,27 @@ AutoDJProcessor::AutoDJError AutoDJProcessor::toggleAutoDJ(bool enable) {
         for (const auto& pDeck : m_decks) {
             pDeck->disconnect(this);
         }
+        // The track may play on. Keep showing it as playing until it stops.
+        forgetRemainingDeck();
+        for (const auto& pDeck : m_decks) {
+            if (isPlayingLastStartedTrack(*pDeck)) {
+                m_pRemainingDeck = pDeck.get();
+                connect(m_pRemainingDeck,
+                        &DeckAttributes::playChanged,
+                        this,
+                        &AutoDJProcessor::slotRemainingDeckChanged);
+                connect(m_pRemainingDeck,
+                        &DeckAttributes::trackLoaded,
+                        this,
+                        &AutoDJProcessor::slotRemainingDeckChanged);
+                connect(m_pRemainingDeck,
+                        &DeckAttributes::playerEmpty,
+                        this,
+                        &AutoDJProcessor::slotRemainingDeckChanged);
+                break;
+            }
+        }
+        updatePlayingQueuePosition();
         emitAutoDJStateChanged(m_eState);
         publishHudTiming();
     }
@@ -1272,6 +1300,7 @@ void AutoDJProcessor::crossfaderChanged(double value) {
             // that was "on deck" from the top of the queue.
             removeLoadedTrackFromTopOfQueue(*pToDeck);
             loadNextTrackFromQueue(*pFromDeck);
+            updatePlayingQueuePosition();
         }
     }
 }
@@ -1283,6 +1312,10 @@ void AutoDJProcessor::playerPositionChanged(DeckAttributes* pAttributes,
         // nothing to do
         return;
     }
+    // This handler starts and ends transitions, and has many ways out.
+    const auto updatePlaying = qScopeGuard([this] {
+        updatePlayingQueuePosition();
+    });
 
     DeckAttributes* thisDeck = pAttributes;
     DeckAttributes* otherDeck = getOtherDeck(thisDeck);
@@ -2626,6 +2659,7 @@ void AutoDJProcessor::slotCortinaGapElapsed() {
         // Load the next tanda track into the freed cortina deck;
         // playerTrackLoaded() then arms the next (normal) transition.
         loadNextTrackFromQueue(*pCortinaDeck);
+        updatePlayingQueuePosition();
     }
 }
 
@@ -2984,6 +3018,8 @@ void AutoDJProcessor::resetKeepQueueSet() {
     m_keepQueueRow = 0;
     m_keepQueueAnchorId = TrackId();
     m_keepQueueAnchorRowId = -1;
+    forgetRemainingDeck();
+    updatePlayingQueuePosition();
     invalidateRemainingSetDuration();
     emit keepQueueSetReset();
 }
@@ -3048,6 +3084,7 @@ void AutoDJProcessor::reanchorKeepQueueCursor() {
             m_keepQueueRow = rowCount;
         }
         rememberKeepQueueAnchorRow();
+        updatePlayingQueuePosition();
         return;
     }
     // During a Tanda Transition gap the outgoing deck has stopped and the
@@ -3091,6 +3128,61 @@ void AutoDJProcessor::reanchorKeepQueueCursor() {
         maybeReloadIdleDeckForKeepQueue();
         m_keepQueueReloading = false;
     }
+    updatePlayingQueuePosition();
+}
+
+void AutoDJProcessor::updatePlayingQueuePosition() {
+    const int position = findPlayingQueuePosition();
+    if (position == m_playingQueuePosition) {
+        return;
+    }
+    m_playingQueuePosition = position;
+    emit playingQueuePositionChanged(position);
+}
+
+int AutoDJProcessor::findPlayingQueuePosition() {
+    if (!keepQueueEnabled() || m_eState == ADJ_ENABLE_P1LOADED) {
+        // Waiting for the first track to load and start.
+        return 0;
+    }
+    if (m_eState != ADJ_DISABLED) {
+        return activeKeepQueuePosition();
+    }
+    // An announcement pause turns TangoQ off, but the set is still at the
+    // track before the pause.
+    const int pausedRow = m_pAutoDJTableModel->activePauseAfterRow();
+    if (pausedRow >= 0) {
+        return pausedRow + 1;
+    }
+    // The last started track sits just before the cursor.
+    return m_pRemainingDeck && isPlayingLastStartedTrack(*m_pRemainingDeck)
+            ? m_keepQueueRow
+            : 0;
+}
+
+bool AutoDJProcessor::isPlayingLastStartedTrack(const DeckAttributes& deck) const {
+    if (!keepQueueEnabled() || !m_keepQueueAnchorId.isValid() || !deck.isPlaying()) {
+        return false;
+    }
+    const TrackPointer pTrack = deck.getLoadedTrack();
+    return pTrack && pTrack->getId() == m_keepQueueAnchorId;
+}
+
+void AutoDJProcessor::slotRemainingDeckChanged() {
+    if (m_pRemainingDeck && !isPlayingLastStartedTrack(*m_pRemainingDeck)) {
+        // For good: if the DJ plays it again by hand, TangoQ did not start it.
+        forgetRemainingDeck();
+    }
+    updatePlayingQueuePosition();
+}
+
+void AutoDJProcessor::forgetRemainingDeck() {
+    if (!m_pRemainingDeck) {
+        return;
+    }
+    // Turned off, this is the only connection to the deck.
+    m_pRemainingDeck->disconnect(this);
+    m_pRemainingDeck = nullptr;
 }
 
 int AutoDJProcessor::keepQueueAnchorRowGuess() const {
@@ -3955,6 +4047,7 @@ void AutoDJProcessor::slotTandaGapElapsed() {
     removeLoadedTrackFromTopOfQueue(*pToDeck);
     loadNextTrackFromQueue(*pFromDeck);
     cancelTandaGap();
+    updatePlayingQueuePosition();
 }
 void AutoDJProcessor::useFixedFadeTime(
         DeckAttributes* pFromDeck,
@@ -4020,6 +4113,10 @@ void AutoDJProcessor::playerTrackLoaded(DeckAttributes* pDeck, TrackPointer pTra
     }
 
     pDeck->loading = false;
+    // The load behind a started track settles which deck is playing.
+    const auto updatePlaying = qScopeGuard([this] {
+        updatePlayingQueuePosition();
+    });
 
     // Preview the cortina fade envelope on the waveform as soon as the track is
     // loaded, even on an inactive deck that is not yet playing.

@@ -17,6 +17,8 @@ class DlgTagFetcher;
 class DlgTrackInfo;
 class ExternalTrackCollection;
 class Library;
+class OutlinedRowDelegate;
+class SelectionStyle;
 class WTrackMenu;
 
 class WTrackTableView : public WLibraryTableView {
@@ -28,6 +30,10 @@ class WTrackTableView : public WLibraryTableView {
             Library* pLibrary,
             double backgroundColorOpacity);
     ~WTrackTableView() override;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    /// Lets a selected row with an outline keep its own colors.
+    QAbstractItemDelegate* itemDelegateForIndex(const QModelIndex& index) const override;
+#endif
 #ifdef __LINUX__
     void currentChanged(const QModelIndex& current, const QModelIndex& previous) override;
 #endif
@@ -150,6 +156,10 @@ class WTrackTableView : public WLibraryTableView {
     /// Draws the Auto DJ "pause after" rule beneath marked rows, after the table
     /// has painted itself.
     void paintEvent(QPaintEvent* pEvent) override;
+    /// Whether a selected row keeps its own colors and gets an outline.
+    virtual bool outlinesSelectedRow(int row) const;
+    /// Where the columns end, or the edge of the list.
+    int rowsRightEdge() const;
     void dragMoveEvent(QDragMoveEvent * event) override;
     void dragEnterEvent(QDragEnterEvent * event) override;
     void dropEvent(QDropEvent * event) override;
@@ -178,6 +188,9 @@ class WTrackTableView : public WLibraryTableView {
     void addToAutoDJ(PlaylistDAO::AutoDJSendLoc loc);
 
     void enableCachedOnly();
+    void updateSelectionStyle();
+    bool isOutlined(int row) const;
+    void paintSelectionOutlines();
     void selectionChanged(const QItemSelection &selected,
                           const QItemSelection &deselected) override;
 
@@ -197,6 +210,10 @@ class WTrackTableView : public WLibraryTableView {
 
     // Context menu container
     parented_ptr<WTrackMenu> m_pTrackMenu;
+
+    SelectionStyle* const m_pSelectionStyle;
+    OutlinedRowDelegate* const m_pOutlinedRowDelegate;
+    bool m_paintingRows{false};
 
     const double m_backgroundColorOpacity;
     QColor m_focusBorderColor;

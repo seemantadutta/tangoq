@@ -76,10 +76,6 @@ class BaseTrackTableModel : public QAbstractTableModel, public TrackModel {
             const QVariant& value,
             int role = Qt::EditRole) final;
 
-    // Highlights the currently playing track (red text) in this model. Used by
-    // the Auto DJ view in Tango DJ mode; pass an invalid TrackId to clear.
-    void setNowPlayingTrack(TrackId trackId);
-
     // Enables the Tango Auto DJ styling (row colors + display-only title marks).
     // Only the Auto DJ model turns this on, so other track tables are unaffected.
     void setShowCortinaMarks(bool enable);
@@ -116,6 +112,10 @@ class BaseTrackTableModel : public QAbstractTableModel, public TrackModel {
     void clearActivePauseAfterRow();
     bool isActivePauseAfterRow(int row) const {
         return row >= 0 && row == m_activePauseAfterRow;
+    }
+    /// The row of the announcement pause in progress, or -1.
+    int activePauseAfterRow() const {
+        return m_activePauseAfterRow;
     }
     bool hasActivePauseAfterRow() const {
         return m_activePauseAfterRow >= 0;
@@ -396,7 +396,6 @@ class BaseTrackTableModel : public QAbstractTableModel, public TrackModel {
     QVector<ColumnHeader> m_columnHeaders;
 
     TrackId m_previewDeckTrackId;
-    TrackId m_nowPlayingTrackId;
     // When true, render Tango Auto DJ row colors and display-only title marks.
     bool m_showCortinaMarks = false;
     bool m_showPlaylistMarks = false;

@@ -959,6 +959,8 @@ add_library(mixxx-lib STATIC EXCLUDE_FROM_ALL
   src/library/analysis/dlganalysis.ui
   src/library/autodj/autodjfeature.cpp
   src/library/autodj/autodjprocessor.cpp
+  src/library/autodj/playingrowstyle.cpp
+  src/library/autodj/playingtitledelegate.cpp
   src/library/autodj/tandacolorpalette.cpp
   src/library/autodj/tandaeditor.cpp
   src/library/autodj/tandaqueuemodel.cpp
@@ -1050,6 +1052,7 @@ add_library(mixxx-lib STATIC EXCLUDE_FROM_ALL
   src/library/scanner/libraryscannerdlg.cpp
   src/library/scanner/recursivescandirectorytask.cpp
   src/library/scanner/scannertask.cpp
+  src/library/selectionstyle.cpp
   src/library/searchquery.cpp
   src/library/searchqueryparser.cpp
   src/library/serato/seratofeature.cpp
@@ -1061,6 +1064,7 @@ add_library(mixxx-lib STATIC EXCLUDE_FROM_ALL
   src/library/tabledelegates/colordelegate.cpp
   src/library/tabledelegates/coverartdelegate.cpp
   src/library/tabledelegates/locationdelegate.cpp
+  src/library/tabledelegates/outlinedrowdelegate.cpp
   src/library/tabledelegates/multilineeditdelegate.cpp
   src/library/tabledelegates/previewbuttondelegate.cpp
   src/library/tabledelegates/stardelegate.cpp
@@ -1655,6 +1659,11 @@ if(UNIX AND NOT APPLE)
   endif()
 endif()
 
+if(NOT APPLE OR IOS)
+  # macOS uses reducedmotion.mm
+  target_sources(mixxx-lib PRIVATE src/util/reducedmotion.cpp)
+endif()
+
 if(APPLE)
   enable_language(OBJC OBJCXX)
 
@@ -1681,6 +1690,7 @@ if(APPLE)
     target_sources(mixxx-lib PRIVATE
       src/util/darkappearance.mm
       src/util/macosfullscreen.mm
+      src/util/reducedmotion.mm
     )
 
     option(MACOS_ITUNES_LIBRARY "Native macOS iTunes/Music.app library integration" ON)
@@ -2328,6 +2338,7 @@ if(BUILD_TESTING)
     src/test/schemamanager_test.cpp
     src/test/searchqueryparsertest.cpp
     src/test/setlogfeature_test.cpp
+    src/test/selectionstyle_test.cpp
     src/test/seratobeatgridtest.cpp
     src/test/seratomarkerstest.cpp
     src/test/seratomarkers2test.cpp
@@ -2341,6 +2352,7 @@ if(BUILD_TESTING)
     src/test/synccontroltest.cpp
     src/test/synctrackmetadatatest.cpp
     src/test/tableview_test.cpp
+    src/test/playingrowstyle_test.cpp
     src/test/tandacolorpalette_test.cpp
     src/test/tandaqueuechecks_test.cpp
     src/test/tandaqueuestate_test.cpp

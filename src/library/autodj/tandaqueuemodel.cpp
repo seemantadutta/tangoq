@@ -17,17 +17,20 @@
 #include <QSqlDatabase>
 #include <QStyle>
 #include <QStyledItemDelegate>
+#include <QTableView>
 #include <QWidget>
 #include <algorithm>
 
 #include "library/autodj/autodjprocessor.h"
 #include "library/autodj/cortinaregistry.h"
 #include "library/autodj/performanceregistry.h"
+#include "library/autodj/playingtitledelegate.h"
 #include "library/autodj/tandacolorpalette.h"
 #include "library/autodj/tandaqueuestate.h"
 #include "library/autodj/tangoplay.h"
 #include "library/dao/trackschema.h"
 #include "library/playlisttablemodel.h"
+#include "library/tabledelegates/defaultdelegate.h"
 #include "moc_tandaqueuemodel.cpp"
 #include "util/duration.h"
 
@@ -115,10 +118,9 @@ class TandaItemTypeDelegate final : public QStyledItemDelegate {
 
         pPainter->save();
         pPainter->setFont(itemOption.font);
+        const bool isSelected = itemOption.state.testFlag(QStyle::State_Selected);
         pPainter->setPen(itemOption.palette.color(
-                itemOption.state.testFlag(QStyle::State_Selected)
-                        ? QPalette::HighlightedText
-                        : QPalette::Text));
+                isSelected ? QPalette::HighlightedText : QPalette::Text));
         if (isCurrent) {
             pPainter->drawText(markerRect, Qt::AlignCenter, QStringLiteral("▶"));
         }
@@ -133,6 +135,12 @@ class TandaItemTypeDelegate final : public QStyledItemDelegate {
         pPainter->restore();
     }
 };
+
+// A header without a tanda color.
+constexpr QColor kPlainHeaderTextColor(225, 230, 236);
+// The brightness of the header's color while it breathes.
+constexpr double kDimHeaderPercent = 75.0;
+constexpr double kBrightHeaderPercent = 135.0;
 
 } // namespace
 
@@ -150,6 +158,7 @@ TandaQueueModel::TandaQueueModel(PlaylistTableModel* pSourceModel,
                           ? pColorPalette
                           : new TandaColorPalette(UserSettingsPointer(), this)) {
     setSourceModel(pSourceModel);
+    m_playingFont.setBold(true);
 
     connect(m_pState,
             &TandaQueueState::spansChanged,
@@ -175,6 +184,17 @@ TandaQueueModel::TandaQueueModel(PlaylistTableModel* pSourceModel,
             &QAbstractItemModel::dataChanged,
             this,
             &TandaQueueModel::sourceDataChanged);
+    if (m_pProcessor) {
+        connect(m_pProcessor,
+                &AutoDJProcessor::playingQueuePositionChanged,
+                this,
+                &TandaQueueModel::playingRowChanged);
+        // The pips show no playing track once TangoQ is off.
+        connect(m_pProcessor,
+                &AutoDJProcessor::autoDJStateChanged,
+                this,
+                &TandaQueueModel::playingRowChanged);
+    }
     // Cortina and performance marks select the whole row's category color as
     // well as its type-column label, so refresh every role across the row.
     const auto refreshTrackCategories = [this]() {
@@ -272,6 +292,8 @@ QVariant TandaQueueModel::data(const QModelIndex& proxyIndex, int role) const {
         if (role == TandaIdRole) {
             return pRow->tandaId;
         }
+        const bool isCurrent = m_pProcessor &&
+                m_pProcessor->playingQueuePosition() == pRow->sourceRow + 1;
         const TrackId trackId = m_pPlaylistModel->getTrackId(
                 m_pPlaylistModel->index(pRow->sourceRow, 0));
         // A read-only list (History) shows the role each track was played
@@ -290,6 +312,26 @@ QVariant TandaQueueModel::data(const QModelIndex& proxyIndex, int role) const {
             performance = !cortina && !m_playlistMode &&
                     m_pPlaylistModel->isPerformanceRow(pRow->sourceRow);
         }
+        if (isCurrent) {
+            // The playing row's look wins over every category and track color.
+            switch (role) {
+            case Qt::BackgroundRole:
+                return QBrush(playingBandColor());
+            case Qt::ForegroundRole:
+                return proxyIndex.column() == summaryColumn()
+                        ? breathingTitleColor(playingrow::kTextColor)
+                        : playingrow::kTextColor;
+            case Qt::FontRole:
+                return m_playingFont;
+            default:
+                break;
+            }
+        }
+        if (role == Qt::FontRole && isInPlayingTanda(proxyIndex.row())) {
+            QFont font = m_playingFont;
+            font.setBold(false);
+            return font;
+        }
         QColor background;
         if (m_pColorPalette->colorCodingEnabled()) {
             if (cortina) {
@@ -302,9 +344,6 @@ QVariant TandaQueueModel::data(const QModelIndex& proxyIndex, int role) const {
             return QBrush(background);
         }
         if (proxyIndex.column() == tandaTypeColumn()) {
-            const bool isCurrent = m_pProcessor &&
-                    m_pProcessor->activeKeepQueuePosition() ==
-                            pRow->sourceRow + 1;
             if (role == CurrentItemRole) {
                 return isCurrent;
             }
@@ -336,10 +375,6 @@ QVariant TandaQueueModel::data(const QModelIndex& proxyIndex, int role) const {
             if (role == Qt::ForegroundRole) {
                 if (background.isValid()) {
                     return QBrush(TandaColorPalette::autoTextColor(background));
-                }
-                if (isCurrent) {
-                    return m_pPlaylistModel->data(
-                            m_pPlaylistModel->index(pRow->sourceRow, 0), role);
                 }
             }
             return {};
@@ -400,6 +435,9 @@ QVariant TandaQueueModel::data(const QModelIndex& proxyIndex, int role) const {
                         showsCollapsed(*pSpan) ? tr("Click to expand") : tr("Click to collapse"));
     }
     if (role == Qt::FontRole) {
+        if (isInPlayingTanda(proxyIndex.row())) {
+            return m_playingFont;
+        }
         QFont font;
         font.setBold(true);
         return font;
@@ -407,6 +445,19 @@ QVariant TandaQueueModel::data(const QModelIndex& proxyIndex, int role) const {
     const QColor background = m_pColorPalette->colorCodingEnabled()
             ? m_pColorPalette->base(colorCategory(pSpan->type))
             : QColor();
+    if (m_playingBreath && proxyIndex.row() == m_playingVisibleRow) {
+        // A collapsed tanda breathes in its own color.
+        if (role == Qt::BackgroundRole && background.isValid()) {
+            return QBrush(background.lighter(
+                    qRound(kDimHeaderPercent +
+                            (kBrightHeaderPercent - kDimHeaderPercent) * *m_playingBreath)));
+        }
+        if (role == Qt::ForegroundRole) {
+            return QBrush(breathingTitleColor(background.isValid()
+                            ? TandaColorPalette::autoTextColor(background)
+                            : kPlainHeaderTextColor));
+        }
+    }
     if (role == Qt::BackgroundRole) {
         return background.isValid() ? QVariant::fromValue(QBrush(background)) : QVariant();
     }
@@ -417,7 +468,7 @@ QVariant TandaQueueModel::data(const QModelIndex& proxyIndex, int role) const {
                 : QVariant();
     }
     const int cursor = m_pProcessor
-            ? m_pProcessor->activeKeepQueuePosition()
+            ? m_pProcessor->playingQueuePosition()
             : 0;
     const bool isCurrent = cursor >= pSpan->anchorPosition &&
             cursor < pSpan->anchorPosition + pSpan->members.size();
@@ -778,6 +829,10 @@ QAbstractItemDelegate* TandaQueueModel::delegateForColumn(
     if (column == tandaTypeColumn()) {
         return new TandaItemTypeDelegate(pParent);
     }
+    auto* pTableView = qobject_cast<QTableView*>(pParent);
+    if (showsPlayingRow() && pTableView && column == summaryColumn()) {
+        return new PlayingTitleDelegate(pTableView);
+    }
     return m_pPlaylistModel->delegateForColumn(column, pParent);
 }
 
@@ -960,6 +1015,7 @@ void TandaQueueModel::rebuild() {
             m_visibleRows.append({RowKind::Track, sourceRow, tandaId});
         }
         m_checks = {};
+        m_playingVisibleRow = findPlayingVisibleRow();
         endResetModel();
         return;
     }
@@ -990,6 +1046,7 @@ void TandaQueueModel::rebuild() {
         ++sourceRow;
     }
     recomputeChecks();
+    m_playingVisibleRow = findPlayingVisibleRow();
     endResetModel();
     publishHudTandaState();
 }
@@ -1162,13 +1219,6 @@ void TandaQueueModel::sourceDataChanged(const QModelIndex& topLeft,
             emit dataChanged(index(proxyRow, topLeft.column()),
                     index(proxyRow, bottomRight.column()),
                     roles);
-            if (roles.isEmpty() || roles.contains(Qt::ForegroundRole)) {
-                // The source model announces now-playing changes as foreground
-                // updates. Repaint the Item Type cell's fixed marker slot too.
-                emit dataChanged(index(proxyRow, tandaTypeColumn()),
-                        index(proxyRow, tandaTypeColumn()),
-                        {CurrentItemRole, Qt::ForegroundRole});
-            }
         }
     }
     for (int proxyRow = 0; proxyRow < m_visibleRows.size(); ++proxyRow) {
@@ -1179,8 +1229,114 @@ void TandaQueueModel::sourceDataChanged(const QModelIndex& topLeft,
                     index(proxyRow, columnCount() - 1));
         }
     }
-    // The active track (and thus the pip/flow state) can advance without a
-    // structural rebuild, so refresh the HUD here too.
+    publishHudTandaState();
+}
+
+int TandaQueueModel::findPlayingVisibleRow() const {
+    const int position = m_pProcessor ? m_pProcessor->playingQueuePosition() : 0;
+    if (position <= 0 || position > m_proxyRowBySourceRow.size()) {
+        return -1;
+    }
+    const int proxyRow = m_proxyRowBySourceRow.at(position - 1);
+    if (proxyRow >= 0) {
+        return proxyRow;
+    }
+    const TandaSpan* pSpan = m_pState->spanAtPosition(position);
+    if (!pSpan) {
+        return -1;
+    }
+    for (int row = 0; row < m_visibleRows.size(); ++row) {
+        if (m_visibleRows.at(row).kind == RowKind::TandaHeader &&
+                m_visibleRows.at(row).tandaId == pSpan->id) {
+            return row;
+        }
+    }
+    return -1;
+}
+
+bool TandaQueueModel::isInPlayingTanda(int proxyRow) const {
+    if (m_playingVisibleRow < 0 || proxyRow < 0) {
+        return false;
+    }
+    const QUuid tandaId = tandaIdForRow(proxyRow);
+    return proxyRow == m_playingVisibleRow ||
+            (!tandaId.isNull() && tandaId == tandaIdForRow(m_playingVisibleRow));
+}
+
+std::pair<int, int> TandaQueueModel::playingGroupRows() const {
+    if (m_playingVisibleRow < 0) {
+        return {-1, -1};
+    }
+    int first = m_playingVisibleRow;
+    int last = m_playingVisibleRow;
+    const bool inTanda = !tandaIdForRow(last).isNull();
+    if (!inTanda && last + 1 < rowCount()) {
+        ++last;
+    }
+    const QUuid tandaId = tandaIdForRow(last);
+    if (tandaId.isNull()) {
+        return {first, last};
+    }
+    while (last + 1 < rowCount() && tandaIdForRow(last + 1) == tandaId) {
+        ++last;
+    }
+    if (inTanda) {
+        while (first > 0 && tandaIdForRow(first - 1) == tandaId) {
+            --first;
+        }
+        const QModelIndex next = mapToSource(index(last + 1, 0));
+        if (next.isValid() &&
+                CortinaRegistry::instance().contains(m_pPlaylistModel->getTrackId(next))) {
+            ++last;
+        }
+    }
+    return {first, last};
+}
+
+bool TandaQueueModel::isPlayingRowAudible() const {
+    return m_pProcessor && m_pProcessor->isPlayingRowAudible();
+}
+
+QColor TandaQueueModel::playingBandColor() const {
+    if (!m_playingBreath) {
+        return playingrow::kBandColor;
+    }
+    const auto between = [this](int dim, int bright) {
+        return qRound(dim + (bright - dim) * *m_playingBreath);
+    };
+    const QColor dim = playingrow::kDimBandColor;
+    const QColor bright = playingrow::kBrightBandColor;
+    return QColor(between(dim.red(), bright.red()),
+            between(dim.green(), bright.green()),
+            between(dim.blue(), bright.blue()));
+}
+
+QColor TandaQueueModel::breathingTitleColor(QColor color) const {
+    if (m_playingBreath) {
+        color.setAlphaF(static_cast<float>(playingrow::kDimTitleOpacity +
+                (1.0 - playingrow::kDimTitleOpacity) * *m_playingBreath));
+    }
+    return color;
+}
+
+void TandaQueueModel::setPlayingFont(const QFont& font) {
+    m_playingFont = font;
+    if (m_playingVisibleRow >= 0) {
+        emit dataChanged(index(m_playingVisibleRow, 0),
+                index(m_playingVisibleRow, columnCount() - 1),
+                {Qt::FontRole});
+    }
+}
+
+void TandaQueueModel::playingRowChanged() {
+    m_playingVisibleRow = findPlayingVisibleRow();
+    emit playingVisibleRowChanged();
+    if (rowCount() > 0) {
+        emit dataChanged(index(0, 0),
+                index(rowCount() - 1, columnCount() - 1),
+                {Qt::BackgroundRole, Qt::ForegroundRole, Qt::FontRole, CurrentItemRole});
+    }
+    // The playing track advances without a structural rebuild.
     publishHudTandaState();
 }
 
@@ -1309,7 +1465,7 @@ QColor TandaQueueModel::headerTextColor(int proxyRow) const {
     if (foreground.canConvert<QBrush>()) {
         return foreground.value<QBrush>().color();
     }
-    return QColor(225, 230, 236);
+    return kPlainHeaderTextColor;
 }
 
 int TandaQueueModel::positionOfSourceRow(int sourceRow) const {
