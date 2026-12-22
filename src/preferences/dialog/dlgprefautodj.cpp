@@ -2,20 +2,27 @@
 
 #include <QCheckBox>
 #include <QColorDialog>
+#include <QComboBox>
+#include <QFormLayout>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPalette>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QVBoxLayout>
 #if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
 #include <QTimeZone>
+#include <algorithm>
+#include <utility>
 #endif
 
 #include "control/controlobject.h"
 #include "control/controlproxy.h"
+#include "library/autodj/playingrowstyle.h"
 #include "library/autodj/tandacolorpalette.h"
+#include "library/selectionstyle.h"
 #include "moc_dlgprefautodj.cpp"
 
 namespace {
@@ -45,6 +52,8 @@ DlgPrefAutoDJ::DlgPrefAutoDJ(QWidget* pParent,
           m_pConfig(pConfig),
           m_pCortinaLengthControl(nullptr),
           m_pAutoDJEnabledControl(nullptr),
+          m_pPlayingRowStyle(PlayingRowStyle::shared(pConfig)),
+          m_pSelectionStyle(SelectionStyle::shared(pConfig)),
           m_pTandaColorPalette(TandaColorPalette::shared(pConfig)) {
     setupUi(this);
 
@@ -206,8 +215,165 @@ DlgPrefAutoDJ::DlgPrefAutoDJ(QWidget* pParent,
 
     setupTandaColorEditors();
     loadTandaColors();
+    setupSelectionEditors();
+    loadSelectionStyle();
+    setupPlayingRowEditors();
+    loadPlayingRowStyle();
+    alignForms({m_pSelectionModeComboBox->parentWidget(),
+            m_pPlayingRowSizeSpinBox->parentWidget()});
 
     setScrollSafeGuardForAllInputWidgets(this);
+}
+
+void DlgPrefAutoDJ::alignForms(const QList<QWidget*>& groups) {
+    // macOS aligns the labels to the right and centers each form.
+    QList<QWidget*> labels;
+    int width = 0;
+    for (const QWidget* pGroup : groups) {
+        auto* pForm = qobject_cast<QFormLayout*>(pGroup->layout());
+        VERIFY_OR_DEBUG_ASSERT(pForm) {
+            continue;
+        }
+        pForm->setFormAlignment(Qt::AlignLeft | Qt::AlignTop);
+        pForm->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        for (int row = 0; row < pForm->rowCount(); ++row) {
+            const QLayoutItem* pItem = pForm->itemAt(row, QFormLayout::LabelRole);
+            if (pItem && pItem->widget()) {
+                labels.append(pItem->widget());
+                width = std::max(width, pItem->widget()->sizeHint().width());
+            }
+        }
+    }
+    // The same label width everywhere, so the controls line up, too.
+    for (QWidget* pLabel : std::as_const(labels)) {
+        pLabel->setMinimumWidth(width);
+    }
+}
+
+void DlgPrefAutoDJ::setupSelectionEditors() {
+    auto* pGroup = new QGroupBox(tr("Selected Tracks"), this);
+    pGroup->setObjectName(QStringLiteral("SelectionGroup"));
+    auto* pForm = new QFormLayout(pGroup);
+
+    m_pSelectionModeComboBox = new QComboBox(pGroup);
+    m_pSelectionModeComboBox->setObjectName(QStringLiteral("SelectionModeComboBox"));
+    m_pSelectionModeComboBox->addItem(
+            tr("Outline"), static_cast<int>(SelectionStyle::Mode::Outline));
+    m_pSelectionModeComboBox->addItem(
+            tr("Filled with a color"), static_cast<int>(SelectionStyle::Mode::Filled));
+    m_pSelectionModeComboBox->setToolTip(
+            tr("How selected tracks look in the TangoQ queue, playlists and the "
+               "library. The playing track always has an outline."));
+    pForm->addRow(tr("Highlight"), m_pSelectionModeComboBox);
+
+    m_pSelectionColorButton = new QPushButton(pGroup);
+    m_pSelectionColorButton->setObjectName(QStringLiteral("SelectionColorButton"));
+    m_pSelectionColorButton->setMinimumWidth(86);
+    pForm->addRow(tr("Highlight color"), m_pSelectionColorButton);
+
+    connect(m_pSelectionModeComboBox,
+            &QComboBox::currentIndexChanged,
+            this,
+            &DlgPrefAutoDJ::updateSelectionEditors);
+    connect(m_pSelectionColorButton, &QPushButton::clicked, this, [this]() {
+        const QColor selected = QColorDialog::getColor(
+                m_selectionColor, this, tr("Choose highlight color"));
+        if (selected.isValid()) {
+            m_selectionColor = selected;
+            updateSelectionEditors();
+        }
+    });
+
+    AutoDJGridLayout->insertWidget(1, pGroup);
+}
+
+void DlgPrefAutoDJ::loadSelectionStyle() {
+    m_selectionColor = m_pSelectionStyle->color();
+    m_pSelectionModeComboBox->setCurrentIndex(m_pSelectionModeComboBox->findData(
+            static_cast<int>(m_pSelectionStyle->mode())));
+    updateSelectionEditors();
+}
+
+void DlgPrefAutoDJ::updateSelectionEditors() {
+    m_pSelectionColorButton->setEnabled(
+            m_pSelectionModeComboBox->currentData().toInt() ==
+            static_cast<int>(SelectionStyle::Mode::Filled));
+    showColorOnButton(m_pSelectionColorButton, m_selectionColor);
+}
+
+void DlgPrefAutoDJ::setupPlayingRowEditors() {
+    auto* pGroup = new QGroupBox(tr("Playing Track"), this);
+    pGroup->setObjectName(QStringLiteral("PlayingRowGroup"));
+    auto* pForm = new QFormLayout(pGroup);
+
+    m_pPlayingRowSizeSpinBox = new QSpinBox(pGroup);
+    m_pPlayingRowSizeSpinBox->setObjectName(QStringLiteral("PlayingRowSizeSpinBox"));
+    m_pPlayingRowSizeSpinBox->setRange(0, PlayingRowStyle::kMaxEnlargePercent);
+    m_pPlayingRowSizeSpinBox->setSingleStep(5);
+    m_pPlayingRowSizeSpinBox->setSuffix(tr("% larger"));
+    m_pPlayingRowSizeSpinBox->setToolTip(
+            tr("How much larger the tanda that plays is than the rest of the "
+               "TangoQ queue."));
+    pForm->addRow(tr("Playing tanda size"), m_pPlayingRowSizeSpinBox);
+
+    m_pPlayingRowAnimationComboBox = new QComboBox(pGroup);
+    m_pPlayingRowAnimationComboBox->setObjectName(
+            QStringLiteral("PlayingRowAnimationComboBox"));
+    m_pPlayingRowAnimationComboBox->addItem(
+            tr("None"), static_cast<int>(PlayingRowAnimation::None));
+    m_pPlayingRowAnimationComboBox->addItem(
+            tr("Glide back and forth"), static_cast<int>(PlayingRowAnimation::Glide));
+    m_pPlayingRowAnimationComboBox->addItem(
+            tr("Scroll in one direction"), static_cast<int>(PlayingRowAnimation::Scroll));
+    m_pPlayingRowAnimationComboBox->addItem(
+            tr("Breathe"), static_cast<int>(PlayingRowAnimation::Breathe));
+    pForm->addRow(tr("Playing track animation"), m_pPlayingRowAnimationComboBox);
+
+    m_pPlayingRowSpeedComboBox = new QComboBox(pGroup);
+    m_pPlayingRowSpeedComboBox->setObjectName(
+            QStringLiteral("PlayingRowSpeedComboBox"));
+    for (const int speed : {1, 2, 4, 8}) {
+        m_pPlayingRowSpeedComboBox->addItem(tr("%1x").arg(speed), speed);
+    }
+    pForm->addRow(tr("Animation speed"), m_pPlayingRowSpeedComboBox);
+
+    m_pPlayingRowHeaderCheckBox =
+            new QCheckBox(tr("Animate the header of a collapsed tanda too"), pGroup);
+    m_pPlayingRowHeaderCheckBox->setObjectName(
+            QStringLiteral("PlayingRowHeaderCheckBox"));
+    pForm->addRow(m_pPlayingRowHeaderCheckBox);
+    connect(m_pPlayingRowAnimationComboBox,
+            &QComboBox::currentIndexChanged,
+            this,
+            &DlgPrefAutoDJ::updatePlayingRowEditorsEnabled);
+    updatePlayingRowEditorsEnabled();
+
+    auto* pHelpLabel = new QLabel(
+            tr("Glide and Scroll move the title of the playing track. "
+               "Nothing moves when your system is set to reduce motion."),
+            pGroup);
+    pHelpLabel->setWordWrap(true);
+    pForm->addRow(pHelpLabel);
+
+    // Below the cortina controls, above the colors.
+    AutoDJGridLayout->insertWidget(1, pGroup);
+}
+
+void DlgPrefAutoDJ::updatePlayingRowEditorsEnabled() {
+    const bool animated = m_pPlayingRowAnimationComboBox->currentData().toInt() !=
+            static_cast<int>(PlayingRowAnimation::None);
+    m_pPlayingRowSpeedComboBox->setEnabled(animated);
+    m_pPlayingRowHeaderCheckBox->setEnabled(animated);
+}
+
+void DlgPrefAutoDJ::loadPlayingRowStyle() {
+    m_pPlayingRowSpeedComboBox->setCurrentIndex(
+            m_pPlayingRowSpeedComboBox->findData(m_pPlayingRowStyle->animationSpeed()));
+    m_pPlayingRowSizeSpinBox->setValue(m_pPlayingRowStyle->enlargePercent());
+    m_pPlayingRowHeaderCheckBox->setChecked(m_pPlayingRowStyle->animateTandaHeader());
+    m_pPlayingRowAnimationComboBox->setCurrentIndex(
+            m_pPlayingRowAnimationComboBox->findData(
+                    static_cast<int>(m_pPlayingRowStyle->animation())));
 }
 
 void DlgPrefAutoDJ::setupTandaColorEditors() {
@@ -316,8 +482,10 @@ void DlgPrefAutoDJ::updateTandaColorEditorsEnabled() {
 }
 
 void DlgPrefAutoDJ::updateTandaColorEditor(int index) {
-    const QColor color = m_tandaColors.at(index);
-    QPushButton* pButton = m_pTandaColorButtons.at(index);
+    showColorOnButton(m_pTandaColorButtons.at(index), m_tandaColors.at(index));
+}
+
+void DlgPrefAutoDJ::showColorOnButton(QPushButton* pButton, const QColor& color) const {
     pButton->setText(color.name(QColor::HexRgb));
     const QPalette palette = m_pTandaColorEditors->palette();
     // Keep border and padding in the base rule for both states. Swapping the
@@ -445,6 +613,8 @@ void DlgPrefAutoDJ::updateCortinaControlsEnabled() {
 
 void DlgPrefAutoDJ::slotUpdate() {
     loadTandaColors();
+    loadSelectionStyle();
+    loadPlayingRowStyle();
     updateCortinaControlsEnabled();
 }
 
@@ -496,6 +666,15 @@ void DlgPrefAutoDJ::slotApply() {
                 kTandaColorCategories.at(index), m_tandaColors.at(index));
     }
     m_pTandaColorPalette->setColorCodingEnabled(m_tandaColorCodingEnabled);
+    m_pSelectionStyle->setColor(m_selectionColor);
+    m_pSelectionStyle->setMode(static_cast<SelectionStyle::Mode>(
+            m_pSelectionModeComboBox->currentData().toInt()));
+    m_pPlayingRowStyle->setEnlargePercent(m_pPlayingRowSizeSpinBox->value());
+    m_pPlayingRowStyle->setAnimateTandaHeader(m_pPlayingRowHeaderCheckBox->isChecked());
+    m_pPlayingRowStyle->setAnimationSpeed(
+            m_pPlayingRowSpeedComboBox->currentData().toInt());
+    m_pPlayingRowStyle->setAnimation(static_cast<PlayingRowAnimation>(
+            m_pPlayingRowAnimationComboBox->currentData().toInt()));
 }
 
 void DlgPrefAutoDJ::slotCancel() {
@@ -567,6 +746,8 @@ void DlgPrefAutoDJ::slotCancel() {
                     ? Qt::Checked
                     : Qt::Unchecked);
     loadTandaColors();
+    loadSelectionStyle();
+    loadPlayingRowStyle();
 }
 
 void DlgPrefAutoDJ::slotResetToDefaults() {
@@ -606,6 +787,17 @@ void DlgPrefAutoDJ::slotResetToDefaults() {
 
     m_pUseTandaColorCodingCheckBox->setChecked(true);
     resetTandaColorsToDefaults();
+
+    m_selectionColor = SelectionStyle::defaultColor();
+    m_pSelectionModeComboBox->setCurrentIndex(0);
+    updateSelectionEditors();
+
+    m_pPlayingRowSizeSpinBox->setValue(PlayingRowStyle::kDefaultEnlargePercent);
+    m_pPlayingRowHeaderCheckBox->setChecked(true);
+    m_pPlayingRowSpeedComboBox->setCurrentIndex(0);
+    m_pPlayingRowAnimationComboBox->setCurrentIndex(
+            m_pPlayingRowAnimationComboBox->findData(
+                    static_cast<int>(PlayingRowAnimation::None)));
 }
 
 void DlgPrefAutoDJ::slotSetMinimumAvailable(int a_iValue) {

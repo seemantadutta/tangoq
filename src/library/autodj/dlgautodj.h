@@ -69,7 +69,6 @@ class DlgAutoDJ : public QWidget, public Ui::DlgAutoDJ, public LibraryView {
     // column sorting), reading the mode from the config.
     void refreshTangoModeUi();
     // Marks the currently playing track (red) in the Auto DJ list in Tango mode.
-    void updateNowPlaying();
     // Publishes the Tango set timing (length, projected end, over/under against
     // the target end time) for the HUD, and refreshes the Fade Now button.
     void updateSetEndTime();

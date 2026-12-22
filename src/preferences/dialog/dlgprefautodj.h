@@ -11,6 +11,10 @@ class QWidget;
 class QCheckBox;
 class ControlProxy;
 class QPushButton;
+class PlayingRowStyle;
+class QComboBox;
+class QSpinBox;
+class SelectionStyle;
 class TandaColorPalette;
 
 class DlgPrefAutoDJ : public DlgPreferencePage, public Ui::DlgPrefAutoDJDlg {
@@ -65,10 +69,18 @@ class DlgPrefAutoDJ : public DlgPreferencePage, public Ui::DlgPrefAutoDJDlg {
     // True unless Cortina Fade mode is selected and fade-in + fade-out exceed
     // the cortina length. Reads the currently shown (buffered) spinbox values.
     bool cortinaFadeBudgetValid() const;
+    void setupPlayingRowEditors();
+    void loadPlayingRowStyle();
+    void updatePlayingRowEditorsEnabled();
+    static void alignForms(const QList<QWidget*>& groups);
+    void setupSelectionEditors();
+    void loadSelectionStyle();
+    void updateSelectionEditors();
     void setupTandaColorEditors();
     void loadTandaColors();
     void updateTandaColorEditorsEnabled();
     void updateTandaColorEditor(int index);
+    void showColorOnButton(QPushButton* pButton, const QColor& color) const;
     void chooseTandaColor(int index);
 
     static constexpr int kTandaColorCount = 6;
@@ -81,6 +93,15 @@ class DlgPrefAutoDJ : public DlgPreferencePage, public Ui::DlgPrefAutoDJDlg {
     // Observes [AutoDJ],enabled so the cortina timing controls lock/unlock live
     // when a set starts or stops while the preferences dialog is already open.
     ControlProxy* m_pAutoDJEnabledControl;
+    PlayingRowStyle* const m_pPlayingRowStyle;
+    QComboBox* m_pPlayingRowAnimationComboBox{nullptr};
+    QComboBox* m_pPlayingRowSpeedComboBox{nullptr};
+    QSpinBox* m_pPlayingRowSizeSpinBox{nullptr};
+    QCheckBox* m_pPlayingRowHeaderCheckBox{nullptr};
+    SelectionStyle* const m_pSelectionStyle;
+    QComboBox* m_pSelectionModeComboBox{nullptr};
+    QPushButton* m_pSelectionColorButton{nullptr};
+    QColor m_selectionColor;
     TandaColorPalette* const m_pTandaColorPalette;
     bool m_tandaColorCodingEnabled{true};
     QCheckBox* m_pUseTandaColorCodingCheckBox{nullptr};

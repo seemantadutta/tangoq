@@ -303,6 +303,17 @@ class AutoDJProcessor : public QObject {
     /// Returns 0 when no queue row should be considered active.
     int activeKeepQueuePosition();
 
+    /// One-based queue position of the track to show as playing, or 0. Unlike
+    /// activeKeepQueuePosition(), it stays on the track after TangoQ stops:
+    /// while the track plays on, and during an announcement pause.
+    int playingQueuePosition() const {
+        return m_playingQueuePosition;
+    }
+    /// Whether that track is sounding now: not paused, and not in a silent gap.
+    bool isPlayingRowAudible() const {
+        return m_playingQueuePosition > 0 && !isTandaGapPending() && anyDeckPlaying();
+    }
+
     /// Test seam for the stop decision. The two callers reach it from deep
     /// inside a transition or a gap timer, neither of which the fake decks can
     /// drive faithfully, so the rule itself is exercised directly.
@@ -363,6 +374,8 @@ class AutoDJProcessor : public QObject {
     void keepQueueTrackStarted(TrackPointer pTrack, int oneBasedQueuePosition);
     // Tango mode: the DJ reset the queue state, which ends the history session.
     void keepQueueSetReset();
+    // Tango mode: another queue row is now shown as playing (0 for none).
+    void playingQueuePositionChanged(int oneBasedQueuePosition);
 
   private slots:
     void crossfaderChanged(double value);
@@ -377,6 +390,8 @@ class AutoDJProcessor : public QObject {
     void playerEmpty(DeckAttributes* pDeck);
     void playerRateChanged(DeckAttributes* pDeck);
     void playlistFirstTrackChanged();
+    // The deck that plays on after TangoQ was turned off stopped or changed.
+    void slotRemainingDeckChanged();
 
     void controlEnableChangeRequest(double value);
     void controlFadeNow(double value);
@@ -522,6 +537,12 @@ class AutoDJProcessor : public QObject {
     // queue is edited, so it keeps pointing at the correct next track even when
     // tracks are added, removed or reordered while Auto DJ is running.
     void reanchorKeepQueueCursor();
+    // Publishes playingQueuePosition() when it changed.
+    void updatePlayingQueuePosition();
+    int findPlayingQueuePosition();
+    // Whether this deck plays the last track TangoQ started.
+    bool isPlayingLastStartedTrack(const DeckAttributes& deck) const;
+    void forgetRemainingDeck();
     // Where the row at cursor-1 is now: its queue entry when that is still in
     // the queue, else the old cursor-1 as a guess.
     int keepQueueAnchorRowGuess() const;
@@ -619,6 +640,9 @@ class AutoDJProcessor : public QObject {
     // track id it names one exact row, so a copy of the playing track moved or
     // added nearby cannot take the cursor.
     int m_keepQueueAnchorRowId{-1};
+    int m_playingQueuePosition{0};
+    // The deck still playing a queue track after TangoQ was turned off.
+    DeckAttributes* m_pRemainingDeck{nullptr};
     // Guards against re-entrancy while reloading the idle deck after a queue edit.
     bool m_keepQueueReloading;
     // Cached total play time (seconds) and count of the upcoming tracks

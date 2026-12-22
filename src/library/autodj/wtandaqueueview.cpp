@@ -10,9 +10,11 @@
 #include <QAction>
 #include <QDrag>
 #include <QDragEnterEvent>
+#include <QDragLeaveEvent>
 #include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QFontMetrics>
+#include <QHeaderView>
 #include <QInputDialog>
 #include <QItemSelectionModel>
 #include <QKeyEvent>
@@ -30,6 +32,8 @@
 #include "library/autodj/autodjfeature.h"
 #include "library/autodj/autodjqueuereset.h"
 #include "library/autodj/cortinaregistry.h"
+#include "library/autodj/playingrowstyle.h"
+#include "library/autodj/playingtitledelegate.h"
 #include "library/autodj/tandaeditor.h"
 #include "library/autodj/tandaqueuemodel.h"
 #include "library/autodj/tandaqueuestate.h"
@@ -46,6 +50,13 @@ namespace {
 const char* kTandaHeaderMimeType = "application/x-mixxx-tanda-header";
 constexpr int kProgressPipDiameter = 8;
 constexpr int kProgressPipGap = 5;
+// From the end of a header's text to its first pip.
+constexpr int kProgressPipsLeft = 10;
+// The rest of the playing tanda is dimmed this much less.
+constexpr double kPlayingGroupDimming = 0.35;
+// About 30 frames a second while the playing row moves.
+constexpr int kAnimationFrameMillis = 33;
+constexpr int kAnimationIdleMillis = 250;
 
 QUuid tandaIdFromMimeData(const QMimeData* pMimeData) {
     if (!pMimeData || !pMimeData->hasFormat(kTandaHeaderMimeType)) {
@@ -81,7 +92,7 @@ WTandaQueueView::WTandaQueueView(QWidget* pParent,
         Library* pLibrary,
         double backgroundColorOpacity)
         : WTandaView(pParent,
-                  std::move(pConfig),
+                  pConfig,
                   pLibrary,
                   backgroundColorOpacity),
           m_pChangeTandaTypeMenu(new QMenu(tr("Change tanda type"), this)),
@@ -91,7 +102,17 @@ WTandaQueueView::WTandaQueueView(QWidget* pParent,
           m_pUngroupAction(new QAction(tr("Unmake Tanda"), this)),
           m_pRemoveAction(new QAction(tr("Remove"), this)),
           m_pMoveUpAction(new QAction(tr("Move tanda up"), this)),
-          m_pMoveDownAction(new QAction(tr("Move tanda down"), this)) {
+          m_pMoveDownAction(new QAction(tr("Move tanda down"), this)),
+          m_pPlayingRowStyle(PlayingRowStyle::shared(pConfig)) {
+    connect(m_pPlayingRowStyle,
+            &PlayingRowStyle::changed,
+            this,
+            &WTandaQueueView::updatePlayingRowStyle);
+    connect(&m_animationTimer,
+            &QTimer::timeout,
+            this,
+            &WTandaQueueView::animationTick);
+
     m_pauseBlinkTimer.setInterval(500);
     connect(&m_pauseBlinkTimer, &QTimer::timeout, this, [this] {
         m_pauseBlinkOn = !m_pauseBlinkOn;
@@ -166,6 +187,185 @@ WTandaQueueView::WTandaQueueView(QWidget* pParent,
     });
 }
 
+void WTandaQueueView::setModel(QAbstractItemModel* pModel) {
+    if (TandaQueueModel* pOldModel = tandaModel()) {
+        stopAnimation();
+        disconnect(pOldModel,
+                &QAbstractItemModel::modelReset,
+                this,
+                &WTandaQueueView::playingRowMoved);
+        disconnect(pOldModel,
+                &TandaQueueModel::playingVisibleRowChanged,
+                this,
+                &WTandaQueueView::playingRowMoved);
+    }
+    WTandaView::setModel(pModel);
+    TandaQueueModel* pNewModel = tandaModel();
+    if (pNewModel && pNewModel->showsPlayingRow()) {
+        // Connected after the base class, so the row header is up to date.
+        connect(pNewModel,
+                &QAbstractItemModel::modelReset,
+                this,
+                &WTandaQueueView::playingRowMoved);
+        connect(pNewModel,
+                &TandaQueueModel::playingVisibleRowChanged,
+                this,
+                &WTandaQueueView::playingRowMoved);
+    }
+    updatePlayingRowStyle();
+}
+
+void WTandaQueueView::setTrackTableFont(const QFont& font) {
+    WTandaView::setTrackTableFont(font);
+    updatePlayingRowStyle();
+}
+
+void WTandaQueueView::setTrackTableRowHeight(int rowHeight) {
+    WTandaView::setTrackTableRowHeight(rowHeight);
+    updateRowHeights();
+}
+
+void WTandaQueueView::updateRowHeights() {
+    const TandaQueueModel* pModel = tandaModel();
+    if (!pModel || !pModel->showsPlayingRow()) {
+        return;
+    }
+    QHeaderView* pRows = verticalHeader();
+    const int usualHeight = pRows->defaultSectionSize();
+    for (int row = 0; row < pRows->count(); ++row) {
+        const int height = pModel->isInPlayingTanda(row)
+                ? qRound(usualHeight * m_pPlayingRowStyle->scale())
+                : usualHeight;
+        if (pRows->sectionSize(row) != height) {
+            pRows->resizeSection(row, height);
+        }
+    }
+}
+
+void WTandaQueueView::updatePlayingFont() {
+    TandaQueueModel* pModel = tandaModel();
+    if (!pModel || !pModel->showsPlayingRow()) {
+        return;
+    }
+    QFont playingFont = font();
+    playingFont.setBold(true);
+    const double scale = m_pPlayingRowStyle->scale();
+    if (playingFont.pointSizeF() > 0) {
+        playingFont.setPointSizeF(playingFont.pointSizeF() * scale);
+    } else {
+        playingFont.setPixelSize(qRound(playingFont.pixelSize() * scale));
+    }
+    pModel->setPlayingFont(playingFont);
+}
+
+void WTandaQueueView::updatePlayingRowStyle() {
+    stopAnimation();
+    updatePlayingFont();
+    updateRowHeights();
+    updateAnimationTimer();
+    viewport()->update();
+}
+
+void WTandaQueueView::playingRowMoved() {
+    stopAnimation();
+    updateRowHeights();
+    updateAnimationTimer();
+    // Other rows are dimmed now.
+    viewport()->update();
+}
+
+void WTandaQueueView::updateAnimationTimer() {
+    const TandaQueueModel* pModel = tandaModel();
+    if (m_pPlayingRowStyle->animation() == PlayingRowAnimation::None || !pModel ||
+            pModel->playingVisibleRow() < 0) {
+        m_animationTimer.stop();
+    } else if (!m_animationTimer.isActive()) {
+        m_animationTimer.start(kAnimationIdleMillis);
+    }
+}
+
+bool WTandaQueueView::canAnimate() const {
+    const TandaQueueModel* pModel = tandaModel();
+    if (!pModel || pModel->playingVisibleRow() < 0 || !pModel->isPlayingRowAudible() ||
+            m_pPlayingRowStyle->animation() == PlayingRowAnimation::None ||
+            (pModel->isHeaderRow(pModel->playingVisibleRow()) &&
+                    !m_pPlayingRowStyle->animateTandaHeader()) ||
+            !isVisible() || window()->isMinimized() ||
+            m_pPlayingRowStyle->reducedMotion()) {
+        return false;
+    }
+    const int top = rowViewportPosition(pModel->playingVisibleRow());
+    return top < viewport()->height() &&
+            top + rowHeight(pModel->playingVisibleRow()) > 0;
+}
+
+void WTandaQueueView::animationTick() {
+    if (showAnimationAt(m_pPlayingRowStyle->elapsedFor(this))) {
+        if (m_animationTimer.interval() != kAnimationFrameMillis) {
+            m_animationTimer.setInterval(kAnimationFrameMillis);
+        }
+        return;
+    }
+    // Nothing moves: only look now and then whether that changed.
+    m_pPlayingRowStyle->stopFor(this);
+    if (m_animationTimer.interval() != kAnimationIdleMillis) {
+        m_animationTimer.setInterval(kAnimationIdleMillis);
+    }
+}
+
+bool WTandaQueueView::showAnimationAt(qint64 elapsed) {
+    if (!canAnimate()) {
+        stopAnimation();
+        return false;
+    }
+    TandaQueueModel* pModel = tandaModel();
+    const int row = pModel->playingVisibleRow();
+    const PlayingRowAnimation animation = m_pPlayingRowStyle->animation();
+    elapsed *= m_pPlayingRowStyle->animationSpeed();
+    if (animation == PlayingRowAnimation::Breathe) {
+        m_animating = true;
+        pModel->setPlayingBreath(playingrowanimation::breath(elapsed));
+        viewport()->update(0, rowViewportPosition(row), viewport()->width(), rowHeight(row));
+        return true;
+    }
+    const QModelIndex title = pModel->index(row, pModel->summaryColumn());
+    auto* pDelegate = qobject_cast<PlayingTitleDelegate*>(
+            itemDelegateForColumn(title.column()));
+    if (!pDelegate) {
+        stopAnimation();
+        return false;
+    }
+    m_animating = true;
+    // The header of a collapsed tanda takes its progress pips along.
+    const int pips = static_cast<int>(pModel->tandaProgressStatesForRow(row).size());
+    pDelegate->setMotion(row,
+            animation,
+            elapsed,
+            pips > 0 ? kProgressPipsLeft + pips * (kProgressPipDiameter + kProgressPipGap) : 0);
+    viewport()->update(visualRect(title));
+    return true;
+}
+
+void WTandaQueueView::stopAnimation() {
+    m_pPlayingRowStyle->stopFor(this);
+    if (!m_animating) {
+        return;
+    }
+    m_animating = false;
+    if (TandaQueueModel* pModel = tandaModel()) {
+        pModel->setPlayingBreath(std::nullopt);
+        if (auto* pDelegate = qobject_cast<PlayingTitleDelegate*>(
+                    itemDelegateForColumn(pModel->summaryColumn()))) {
+            pDelegate->stopMotion();
+        }
+    }
+    viewport()->update();
+}
+
+WTandaQueueView::~WTandaQueueView() {
+    m_pPlayingRowStyle->stopFor(this);
+}
+
 TandaEditor* WTandaQueueView::editor() const {
     TandaQueueModel* pModel = tandaModel();
     return pModel ? pModel->editor() : nullptr;
@@ -236,6 +436,9 @@ void WTandaQueueView::dragEnterEvent(QDragEnterEvent* pEvent) {
 }
 
 void WTandaQueueView::dragMoveEvent(QDragMoveEvent* pEvent) {
+    // The drop line and the whole set are easy to see while placing a track.
+    // Not in dragEnterEvent(): a refused drag never leaves.
+    setDragOver(true);
     if (isSearchedPlaylist()) {
         pEvent->ignore();
         return;
@@ -254,6 +457,7 @@ void WTandaQueueView::dragMoveEvent(QDragMoveEvent* pEvent) {
 }
 
 void WTandaQueueView::dropEvent(QDropEvent* pEvent) {
+    setDragOver(false);
     if (isSearchedPlaylist()) {
         pEvent->ignore();
         return;
@@ -345,6 +549,54 @@ void WTandaQueueView::keyPressEvent(QKeyEvent* pEvent) {
     WTandaView::keyPressEvent(pEvent);
 }
 
+bool WTandaQueueView::outlinesSelectedRow(int row) const {
+    // Nothing covers the red band of the playing row.
+    const TandaQueueModel* pModel = tandaModel();
+    return WTandaView::outlinesSelectedRow(row) ||
+            (pModel && row == pModel->playingVisibleRow());
+}
+
+double WTandaQueueView::dimmingOfRow(int row) const {
+    const TandaQueueModel* pModel = tandaModel();
+    if (!pModel || m_dragOver || row == pModel->playingVisibleRow() ||
+            pModel->playingVisibleRow() < 0 ||
+            (selectionModel() &&
+                    selectionModel()->rowIntersectsSelection(row, QModelIndex()))) {
+        return 0.0;
+    }
+    const auto [first, last] = pModel->playingGroupRows();
+    return m_pPlayingRowStyle->dimPercent() / 100.0 *
+            (row >= first && row <= last ? kPlayingGroupDimming : 1.0);
+}
+
+void WTandaQueueView::dimRows(QPainter* pPainter, int firstRow, int lastRow) const {
+    if (m_pPlayingRowStyle->dimPercent() == 0) {
+        return;
+    }
+    for (int row = firstRow; row <= lastRow; ++row) {
+        const double dimming = dimmingOfRow(row);
+        if (dimming > 0.0) {
+            pPainter->fillRect(0,
+                    rowViewportPosition(row),
+                    rowsRightEdge(),
+                    rowHeight(row),
+                    QColor(0, 0, 0, qRound(255 * dimming)));
+        }
+    }
+}
+
+void WTandaQueueView::setDragOver(bool over) {
+    if (m_dragOver != over) {
+        m_dragOver = over;
+        viewport()->update();
+    }
+}
+
+void WTandaQueueView::dragLeaveEvent(QDragLeaveEvent* pEvent) {
+    setDragOver(false);
+    WTandaView::dragLeaveEvent(pEvent);
+}
+
 void WTandaQueueView::paintEvent(QPaintEvent* pEvent) {
     WTandaView::paintEvent(pEvent);
 
@@ -373,25 +625,54 @@ void WTandaQueueView::paintEvent(QPaintEvent* pEvent) {
         const QColor headerColor = pModel->headerTextColor(row);
         const QString progressStates = pModel->tandaProgressStatesForRow(row);
         if (!progressStates.isEmpty()) {
-            QFont headerFont = font();
-            headerFont.setBold(true);
+            // Bold, and larger when the header stands for the playing track.
+            const QFont headerFont =
+                    summaryIndex.data(Qt::FontRole).value<QFont>().resolve(font());
             const QFontMetrics fontMetrics(headerFont);
             const QString label =
                     pModel->data(summaryIndex, Qt::DisplayRole).toString();
-            int pipLeft = columnViewportPosition(pModel->summaryColumn()) +
-                    fontMetrics.horizontalAdvance(label) + 10;
             const int pipTop = centerY - kProgressPipDiameter / 2;
-            for (const QChar state : progressStates) {
-                drawProgressPip(&painter,
-                        QRectF(pipLeft,
-                                pipTop,
-                                kProgressPipDiameter,
-                                kProgressPipDiameter),
-                        headerColor,
-                        state);
-                pipLeft += kProgressPipDiameter + kProgressPipGap;
+            const auto drawPips = [&](double pipLeft) {
+                for (const QChar state : progressStates) {
+                    drawProgressPip(&painter,
+                            QRectF(pipLeft,
+                                    pipTop,
+                                    kProgressPipDiameter,
+                                    kProgressPipDiameter),
+                            headerColor,
+                            state);
+                    pipLeft += kProgressPipDiameter + kProgressPipGap;
+                }
+            };
+            const auto* pDelegate = qobject_cast<PlayingTitleDelegate*>(
+                    itemDelegateForColumn(summaryIndex.column()));
+            if (pDelegate && pDelegate->movingRow() == row) {
+                const QRect cell = visualRect(summaryIndex);
+                painter.save();
+                painter.setClipRect(pDelegate->movingArea(summaryIndex, cell));
+                const QList<double> lefts = pDelegate->movingLefts(summaryIndex, cell);
+                for (const double left : lefts) {
+                    drawPips(left + pDelegate->movingTextWidth(summaryIndex) +
+                            kProgressPipsLeft);
+                }
+                painter.restore();
+            } else {
+                drawPips(columnViewportPosition(pModel->summaryColumn()) +
+                        fontMetrics.horizontalAdvance(label) + kProgressPipsLeft);
             }
         }
+    }
+
+    // Before the bar and the pause lines, which stay bright.
+    dimRows(&painter, firstRow, lastRow);
+
+    const int playingRow = pModel->playingVisibleRow();
+    if (playingRow >= firstRow && playingRow <= lastRow) {
+        painter.fillRect(0,
+                rowViewportPosition(playingRow),
+                playingrow::kBarWidth,
+                rowHeight(playingRow),
+                playingrow::kBarColor);
     }
 
     if (!pModel->playlistModel()->showCortinaMarks()) {

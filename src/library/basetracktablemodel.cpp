@@ -380,19 +380,6 @@ QAbstractItemDelegate* BaseTrackTableModel::delegateForColumn(
     return new DefaultDelegate(pTableView);
 }
 
-void BaseTrackTableModel::setNowPlayingTrack(TrackId trackId) {
-    if (trackId == m_nowPlayingTrackId) {
-        return;
-    }
-    m_nowPlayingTrackId = trackId;
-    // Repaint so the highlighted row's text color updates.
-    if (rowCount() > 0) {
-        emit dataChanged(index(0, 0),
-                index(rowCount() - 1, columnCount() - 1),
-                {Qt::ForegroundRole});
-    }
-}
-
 void BaseTrackTableModel::invalidateDuplicateTrackIds() {
     m_duplicateTrackIdsDirty = true;
     // Row inserts/removes, a model reset or a toggle can change which track sits
@@ -844,14 +831,6 @@ QVariant BaseTrackTableModel::data(
         bgColor.setAlphaF(static_cast<float>(m_backgroundColorOpacity));
         return QBrush(bgColor);
     } else if (role == Qt::ForegroundRole) {
-        // Currently playing track: red text (Auto DJ Tango mode now-playing).
-        if (m_nowPlayingTrackId.isValid()) {
-            const auto rowId = rawSiblingValue(
-                    index, ColumnCache::COLUMN_LIBRARYTABLE_ID);
-            if (TrackId(rowId) == m_nowPlayingTrackId) {
-                return QVariant::fromValue(QColor(0xee, 0x44, 0x44));
-            }
-        }
         // History recorded by TangoQ: a row played as a cortina or a
         // performance keeps that colour, whatever its marks are now.
         if (const auto playedRole = playedTangoRole(index)) {
@@ -863,8 +842,8 @@ QVariant BaseTrackTableModel::data(
             }
         }
         // Auto DJ Tango mode: cortinas blue, tracks queued more than once amber.
-        // Order is deliberate - the red now-playing colour above wins over both,
-        // and blue wins over amber, so a repeated cortina still reads as a
+        // Order is deliberate - the red of the playing row (TandaQueueModel) wins
+        // over both, and blue wins over amber, so a repeated cortina still reads as a
         // cortina rather than as a mistake.
         if (m_showCortinaMarks || m_showPlaylistMarks) {
             const TrackId trackId(rawSiblingValue(

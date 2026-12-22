@@ -9,6 +9,7 @@
 #include <QShortcut>
 #include <QUrl>
 #include <QWheelEvent>
+#include <algorithm>
 
 #include "control/controlobject.h"
 #include "library/dao/trackschema.h"
@@ -16,6 +17,8 @@
 #include "library/library_prefs.h"
 #include "library/librarytablemodel.h"
 #include "library/searchqueryparser.h"
+#include "library/selectionstyle.h"
+#include "library/tabledelegates/outlinedrowdelegate.h"
 #include "library/trackcollection.h"
 #include "library/trackcollectionmanager.h"
 #include "mixer/playermanager.h"
@@ -37,6 +40,9 @@
 
 namespace {
 
+constexpr QColor kOutlineColor(0xf0, 0xf0, 0xf0);
+constexpr int kOutlineWidth = 2;
+
 // ConfigValue key for QTable vertical scrollbar position
 const ConfigKey kVScrollBarPosConfigKey{
         // mixxx::library::prefs::kConfigGroup is defined in another
@@ -53,6 +59,8 @@ WTrackTableView::WTrackTableView(QWidget* pParent,
         : WLibraryTableView(pParent, pConfig),
           m_pConfig(pConfig),
           m_pLibrary(pLibrary),
+          m_pSelectionStyle(SelectionStyle::shared(pConfig)),
+          m_pOutlinedRowDelegate(new OutlinedRowDelegate(this)),
           m_backgroundColorOpacity(backgroundColorOpacity),
           // Default color for the focus border of TableItemDelegates
           m_focusBorderColor(Qt::white),
@@ -83,6 +91,81 @@ WTrackTableView::WTrackTableView(QWidget* pParent,
             &WTrackTableView::scrollValueChanged,
             this,
             &WTrackTableView::slotScrollValueChanged);
+
+    connect(m_pSelectionStyle,
+            &SelectionStyle::changed,
+            this,
+            &WTrackTableView::updateSelectionStyle);
+    updateSelectionStyle();
+}
+
+void WTrackTableView::updateSelectionStyle() {
+    setSelectionStyleSheet(m_pSelectionStyle->styleSheet());
+    viewport()->update();
+}
+
+bool WTrackTableView::outlinesSelectedRow(int row) const {
+    Q_UNUSED(row);
+    return m_pSelectionStyle->mode() == SelectionStyle::Mode::Outline;
+}
+
+bool WTrackTableView::isOutlined(int row) const {
+    return model() && row >= 0 && row < model()->rowCount() && selectionModel() &&
+            outlinesSelectedRow(row) &&
+            selectionModel()->rowIntersectsSelection(row, QModelIndex());
+}
+
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+QAbstractItemDelegate* WTrackTableView::itemDelegateForIndex(
+        const QModelIndex& index) const {
+    QAbstractItemDelegate* pDelegate = WLibraryTableView::itemDelegateForIndex(index);
+    // Only for painting: editing a cell needs its own delegate.
+    if (!m_paintingRows || !isOutlined(index.row())) {
+        return pDelegate;
+    }
+    m_pOutlinedRowDelegate->setCellDelegate(pDelegate);
+    return m_pOutlinedRowDelegate;
+}
+#endif
+
+int WTrackTableView::rowsRightEdge() const {
+    return std::min(viewport()->width(),
+            horizontalHeader()->length() - horizontalHeader()->offset());
+}
+
+void WTrackTableView::paintSelectionOutlines() {
+    const int firstRow = rowAt(0);
+    if (firstRow < 0) {
+        return;
+    }
+    int lastRow = rowAt(viewport()->height() - 1);
+    if (lastRow < 0) {
+        lastRow = model()->rowCount() - 1;
+    }
+    QPainter painter(viewport());
+    const int width = rowsRightEdge();
+    for (int row = firstRow; row <= lastRow; ++row) {
+        if (!isOutlined(row)) {
+            continue;
+        }
+        const int top = rowViewportPosition(row);
+        const int height = rowHeight(row);
+        // Rows that are selected together share one outline.
+        if (!isOutlined(row - 1)) {
+            painter.fillRect(0, top, width, kOutlineWidth, kOutlineColor);
+        }
+        if (!isOutlined(row + 1)) {
+            painter.fillRect(
+                    0, top + height - kOutlineWidth, width, kOutlineWidth, kOutlineColor);
+        }
+        painter.fillRect(0, top, kOutlineWidth, height, kOutlineColor);
+        painter.fillRect(width - kOutlineWidth, top, kOutlineWidth, height, kOutlineColor);
+    }
+    // The cell the keyboard acts on.
+    if (hasFocus() && currentIndex().isValid() && isOutlined(currentIndex().row())) {
+        painter.setPen(kOutlineColor);
+        painter.drawRect(visualRect(currentIndex()).adjusted(0, 0, -1, -1));
+    }
 }
 
 WTrackTableView::~WTrackTableView() {
@@ -139,7 +222,7 @@ void WTrackTableView::selectionChanged(
     // If 'selectedClick' is enabled Ctrl+click opens the editor instead of
     // toggling the clicked item.
     // TODO Remove or adjust version guard as soon as the bug is fixed.
-    if (m_pLibrary->selectedClickEnabled()) {
+    if (m_pLibrary && m_pLibrary->selectedClickEnabled()) {
         if (selectionModel()->selectedRows().size() > 1) {
             setSelectedClick(false);
         } else {
@@ -148,6 +231,8 @@ void WTrackTableView::selectionChanged(
     }
 #endif
     QTableView::selectionChanged(selected, deselected);
+    // The outlines of the rows next to these may change, too.
+    viewport()->update();
 }
 
 void WTrackTableView::slotGuiTick50ms(double /*unused*/) {
@@ -717,7 +802,12 @@ void WTrackTableView::mouseMoveEvent(QMouseEvent* pEvent) {
 }
 
 void WTrackTableView::paintEvent(QPaintEvent* pEvent) {
+    m_paintingRows = true;
     WLibraryTableView::paintEvent(pEvent);
+    m_paintingRows = false;
+    if (model()) {
+        paintSelectionOutlines();
+    }
 
     // A pause is a boundary between blocks of the set, so draw it as one. The
     // row's tag names it; this rule is what survives scanning a long queue.

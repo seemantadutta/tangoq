@@ -9,8 +9,11 @@
 
 #include <QAbstractProxyModel>
 #include <QColor>
+#include <QFont>
 #include <QUuid>
 #include <QVector>
+#include <optional>
+#include <utility>
 
 #include "library/autodj/tandaqueuechecks.h"
 #include "library/trackmodel.h"
@@ -21,6 +24,19 @@ struct TandaSpan;
 class TandaQueueState;
 class TandaColorPalette;
 class TandaEditor;
+
+/// The playing track in the queue: larger bold red text on a dark red band,
+/// with a bright red bar at the left edge.
+namespace playingrow {
+constexpr QColor kBandColor(0x4a, 0x14, 0x14);
+constexpr QColor kBarColor(0xee, 0x44, 0x44);
+constexpr QColor kTextColor(0xee, 0x44, 0x44);
+constexpr int kBarWidth = 5;
+// Breathing goes from one to the other.
+constexpr QColor kDimBandColor(0x3a, 0x10, 0x10);
+constexpr QColor kBrightBandColor(0x7a, 0x1f, 0x1f);
+constexpr double kDimTitleOpacity = 0.65;
+} // namespace playingrow
 
 /// Tango-only presentation adapter for the flat Auto DJ playlist.
 ///
@@ -80,6 +96,33 @@ class TandaQueueModel final : public QAbstractProxyModel, public TrackModel {
     /// Whether the track on this visible row may be moved (see
     /// AutoDJProcessor::canMoveQueueRow). Tanda header rows answer true.
     bool canMoveVisibleRow(int proxyRow) const;
+    /// The visible row that stands for the playing track: its own row, or the
+    /// header of the collapsed tanda it is in. -1 when there is none.
+    int playingVisibleRow() const {
+        return m_playingVisibleRow;
+    }
+    /// Whether this is the queue, the only list that shows the playing track.
+    bool showsPlayingRow() const {
+        return m_pProcessor;
+    }
+    /// The font of the playing row, which the view knows.
+    void setPlayingFont(const QFont& font);
+    /// Whether a row belongs to the tanda that plays, or is the playing track
+    /// itself. These rows are larger than the others.
+    bool isInPlayingTanda(int proxyRow) const;
+    /// The first and last visible row of what the DJ follows while a track
+    /// plays: its tanda and the cortina after it. For a track outside any
+    /// tanda, that track and the tanda or track that comes next. -1 when
+    /// nothing plays.
+    std::pair<int, int> playingGroupRows() const;
+    /// Whether the playing track sounds now, rather than being silent.
+    bool isPlayingRowAudible() const;
+    /// How bright the breathing row is, from 0 to 1, or none when it does not
+    /// breathe. The view repaints the row itself: dataChanged() may repaint
+    /// the whole list, which is too much for an animation.
+    void setPlayingBreath(std::optional<double> breath) {
+        m_playingBreath = breath;
+    }
     int disclosureColumn() const;
     int summaryColumn() const;
     QString tandaProgressStatesForRow(int proxyRow) const;
@@ -200,8 +243,13 @@ class TandaQueueModel final : public QAbstractProxyModel, public TrackModel {
     // type label. Returns true if the stored name changed.
     bool renameTandaFromDisplayText(const QUuid& id, const QString& text);
 
+  signals:
+    void playingVisibleRowChanged();
+
   private slots:
     void rebuild();
+    // Another row is playing: repaint the highlight, headers and pips.
+    void playingRowChanged();
     void sourceDataChanged(const QModelIndex& topLeft,
             const QModelIndex& bottomRight,
             const QVector<int>& roles);
@@ -214,6 +262,9 @@ class TandaQueueModel final : public QAbstractProxyModel, public TrackModel {
     };
 
     const VisibleRow* visibleRow(int proxyRow) const;
+    int findPlayingVisibleRow() const;
+    QColor playingBandColor() const;
+    QColor breathingTitleColor(QColor color) const;
     // Index of the appended, source-less Item Type column.
     int tandaTypeColumn() const;
     QModelIndex sourceIndexForInsertion(const QModelIndex& proxyIndex) const;
@@ -254,6 +305,9 @@ class TandaQueueModel final : public QAbstractProxyModel, public TrackModel {
     TandaColorPalette* const m_pColorPalette;
     QVector<VisibleRow> m_visibleRows;
     QVector<int> m_proxyRowBySourceRow;
+    int m_playingVisibleRow{-1};
+    QFont m_playingFont;
+    std::optional<double> m_playingBreath;
     tandaqueuechecks::Result m_checks;
     bool m_readOnly{false};
     bool m_playlistMode{false};

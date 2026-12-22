@@ -63,8 +63,8 @@ class WLibraryTableView : public QTableView, public virtual LibraryView {
     FocusWidget setLibraryFocus(FocusWidget newFocus);
 
   public slots:
-    void setTrackTableFont(const QFont& font);
-    void setTrackTableRowHeight(int rowHeight);
+    virtual void setTrackTableFont(const QFont& font);
+    virtual void setTrackTableRowHeight(int rowHeight);
     void setSelectedClick(bool enable);
 
   protected:
@@ -73,10 +73,15 @@ class WLibraryTableView : public QTableView, public virtual LibraryView {
             Qt::KeyboardModifiers modifiers) override;
     virtual QString getModelStateKey() const = 0;
 
+    /// Rules for this list, on top of the skin and the font size.
+    void setSelectionStyleSheet(const QString& styleSheet);
+
     int m_prevRow;
     int m_prevColumn;
 
   private:
     const UserSettingsPointer m_pConfig;
+    QString m_indicatorStyleSheet;
+    QString m_selectionStyleSheet;
     QCache<QString, ModelState> m_modelStateCache;
 };

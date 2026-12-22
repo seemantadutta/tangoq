@@ -3,11 +3,19 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include <QBrush>
 #include <QElapsedTimer>
+#include <QFont>
+#include <QHeaderView>
+#include <QImage>
 #include <QMetaObject>
+#include <QPaintEvent>
 #include <QScopedPointer>
 #include <QSignalSpy>
 #include <QString>
+#include <QStyleOptionViewItem>
+#include <QTest>
+#include <memory>
 
 #include "control/controllinpotmeter.h"
 #include "control/controlobject.h"
@@ -17,8 +25,15 @@
 #include "engine/engine.h"
 #include "library/autodj/cortinaregistry.h"
 #include "library/autodj/performanceregistry.h"
+#include "library/autodj/playingrowstyle.h"
+#include "library/autodj/playingtitledelegate.h"
+#include "library/autodj/tandaqueuemodel.h"
+#include "library/autodj/tandaqueuestate.h"
+#include "library/autodj/wtandaqueueview.h"
 #include "library/dao/trackschema.h"
 #include "library/playlisttablemodel.h"
+#include "library/selectionstyle.h"
+#include "library/tabledelegates/defaultdelegate.h"
 #include "mixer/basetrackplayer.h"
 #include "mixer/playerinfo.h"
 #include "mixer/playermanager.h"
@@ -3690,6 +3705,870 @@ TEST_F(QueueEditTest, OnlyThePlayingRowIsFixed) {
     // A stopped set has nothing playing, so everything moves.
     ASSERT_EQ(AutoDJProcessor::ADJ_OK, pProcessor->toggleAutoDJ(false));
     EXPECT_TRUE(pProcessor->canMoveQueueRow(0));
+}
+
+// The playing track's row in the queue (#75, #104). It is one exact row, also
+// when the track is in the queue more than once.
+class PlayingRowTest : public QueueEditTest {
+  protected:
+    void showQueue() {
+        m_pState = std::make_unique<TandaQueueState>(UserSettingsPointer());
+        TrackIdList ids;
+        for (int row = 0; row < model()->rowCount(); ++row) {
+            ids << model()->getTrackId(model()->index(row, 0));
+        }
+        m_pState->restore(ids);
+        m_pView = std::make_unique<TandaQueueModel>(
+                model(), m_pState.get(), pProcessor.data());
+    }
+
+    void play(const QString& layout) {
+        startSet(layout);
+        ASSERT_EQ(AutoDJProcessor::ADJ_IDLE, pProcessor->getState());
+        ASSERT_DOUBLE_EQ(1.0, deck1.play.get());
+        showQueue();
+    }
+
+    // Drags the crossfader over, which starts the cued track, and cues the
+    // track TangoQ would load next on the deck that stopped.
+    void dragTo(double crossfader, QChar nextCued) {
+        FakeDeck& stopped = crossfader > 0 ? deck1 : deck2;
+        mixer.crossfader.set(crossfader);
+        stopped.slotLoadTrack(m_tracks[nextCued], false);
+        stopped.fakeTrackLoadedEvent(m_tracks[nextCued]);
+    }
+
+    // The visible rows with the playing track's text color.
+    QList<int> redRows() const {
+        QList<int> rows;
+        for (int row = 0; row < m_pView->rowCount(); ++row) {
+            const auto brush = m_pView->index(row, 0)
+                                       .data(Qt::ForegroundRole)
+                                       .value<QBrush>();
+            if (brush.color() == QColor(0xee, 0x44, 0x44)) {
+                rows << row;
+            }
+        }
+        return rows;
+    }
+
+    // The visible rows with the play marker.
+    QList<int> markedRows() const {
+        QList<int> rows;
+        for (int row = 0; row < m_pView->rowCount(); ++row) {
+            if (m_pView->index(row, m_pView->columnCount() - 1)
+                            .data(TandaQueueModel::CurrentItemRole)
+                            .toBool()) {
+                rows << row;
+            }
+        }
+        return rows;
+    }
+
+    void expectPlayingRows(const QList<int>& rows) {
+        EXPECT_EQ(rows, redRows());
+        EXPECT_EQ(rows, markedRows());
+    }
+
+    std::unique_ptr<TandaQueueState> m_pState;
+    std::unique_ptr<TandaQueueModel> m_pView;
+};
+
+TEST_F(PlayingRowTest, OnlyThePlayingCopyIsHighlighted) {
+    play(QStringLiteral("ABA"));
+    expectPlayingRows({0});
+}
+
+TEST_F(PlayingRowTest, TheSecondCopyIsHighlightedWhenItPlays) {
+    play(QStringLiteral("ABA"));
+    dragTo(1.0, 'A');
+    expectPlayingRows({1});
+    dragTo(-1.0, 'B');
+    expectPlayingRows({2});
+}
+
+TEST_F(PlayingRowTest, ATrackFollowedByItselfMovesTheHighlightAndRepaints) {
+    play(QStringLiteral("AAB"));
+    expectPlayingRows({0});
+    QSignalSpy repaints(m_pView.get(), &QAbstractItemModel::dataChanged);
+    dragTo(1.0, 'B');
+    expectPlayingRows({1});
+    bool oldRow = false;
+    bool newRow = false;
+    for (const auto& change : repaints) {
+        if (!change.at(2).value<QVector<int>>().contains(Qt::ForegroundRole)) {
+            continue;
+        }
+        const int top = change.at(0).toModelIndex().row();
+        const int bottom = change.at(1).toModelIndex().row();
+        oldRow = oldRow || (top <= 0 && bottom >= 0);
+        newRow = newRow || (top <= 1 && bottom >= 1);
+    }
+    EXPECT_TRUE(oldRow);
+    EXPECT_TRUE(newRow);
+}
+
+TEST_F(PlayingRowTest, CopiesInARowAreHighlightedInTurnAcrossTheSilentGap) {
+    play(QStringLiteral("AAAB"));
+    pProcessor->setTransitionMode(AutoDJProcessor::TransitionMode::TandaTransition);
+    pProcessor->setTandaGapSeconds(1);
+    expectPlayingRows({0});
+
+    const auto playToTheNextTrack = [this](FakeDeck& ending, FakeDeck& next, int row) {
+        ending.playposition.set(1.0);
+        ASSERT_DOUBLE_EQ(0.0, ending.play.get());
+        ASSERT_DOUBLE_EQ(0.0, next.play.get());
+        // In the gap, the track that just ended is still the current one.
+        expectPlayingRows({row});
+        QElapsedTimer waited;
+        waited.start();
+        while (next.play.get() == 0.0 && waited.elapsed() < 5000) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        }
+        ASSERT_DOUBLE_EQ(1.0, next.play.get());
+        expectPlayingRows({row + 1});
+    };
+    playToTheNextTrack(deck1, deck2, 0);
+    // TangoQ cues the third copy on the deck that ended.
+    deck1.playposition.set(0.0);
+    deck1.slotLoadTrack(m_tracks['A'], false);
+    deck1.fakeTrackLoadedEvent(m_tracks['A']);
+    expectPlayingRows({1});
+    playToTheNextTrack(deck2, deck1, 1);
+}
+
+TEST_F(PlayingRowTest, TheHighlightFollowsItsRowWhenACopyMovesAboveIt) {
+    play(QStringLiteral("ABA"));
+    move(2, 0);
+    ASSERT_EQ(QStringLiteral("AAB"), queue());
+    expectPlayingRows({1});
+}
+
+TEST_F(PlayingRowTest, APausedDeckKeepsTheHighlight) {
+    play(QStringLiteral("ABA"));
+    deck1.play.set(0.0);
+    ASSERT_EQ(AutoDJProcessor::ADJ_IDLE, pProcessor->getState());
+    expectPlayingRows({0});
+}
+
+TEST_F(PlayingRowTest, TurningTangoQOffKeepsTheHighlightUntilTheTrackStops) {
+    play(QStringLiteral("ABA"));
+    ASSERT_EQ(AutoDJProcessor::ADJ_OK, pProcessor->toggleAutoDJ(false));
+    ASSERT_DOUBLE_EQ(1.0, deck1.play.get());
+    expectPlayingRows({0});
+    // A queue edit while it plays on.
+    move(2, 0);
+    expectPlayingRows({1});
+
+    deck1.play.set(0.0);
+    expectPlayingRows({});
+    // Played again by hand: TangoQ did not start it.
+    deck1.play.set(1.0);
+    expectPlayingRows({});
+}
+
+TEST_F(PlayingRowTest, LoadingAnotherTrackAfterTurningOffEndsTheHighlight) {
+    play(QStringLiteral("ABA"));
+    ASSERT_EQ(AutoDJProcessor::ADJ_OK, pProcessor->toggleAutoDJ(false));
+    deck1.slotLoadTrack(m_tracks['B'], true);
+    deck1.fakeTrackLoadedEvent(m_tracks['B']);
+    expectPlayingRows({});
+}
+
+TEST_F(PlayingRowTest, AnAnnouncementPauseKeepsTheHighlight) {
+    play(QStringLiteral("ABA"));
+    model()->togglePauseAfterRow(0);
+    mixer.crossfader.set(1.0);
+    ASSERT_EQ(AutoDJProcessor::ADJ_DISABLED, pProcessor->getState());
+    ASSERT_DOUBLE_EQ(0.0, deck1.play.get());
+    expectPlayingRows({0});
+    // The blinking pause line stays with it.
+    EXPECT_TRUE(model()->isActivePauseAfterRow(0));
+    // Also when the queue is edited during the announcement.
+    move(2, 0);
+    expectPlayingRows({1});
+    EXPECT_TRUE(model()->isActivePauseAfterRow(1));
+
+    // Continuing plays the cued track.
+    ASSERT_EQ(AutoDJProcessor::ADJ_OK, pProcessor->toggleAutoDJ(true));
+    ASSERT_DOUBLE_EQ(1.0, deck2.play.get());
+    expectPlayingRows({2});
+}
+
+TEST_F(PlayingRowTest, ATrackPlayedByHandIsNotHighlighted) {
+    startSet(QStringLiteral("ABA"));
+    ASSERT_EQ(AutoDJProcessor::ADJ_OK, pProcessor->toggleAutoDJ(false));
+    deck1.play.set(0.0);
+    ControlObject::set(ConfigKey("[AutoDJ]", "reset_queue_state"), 1.0);
+    showQueue();
+    deck2.play.set(1.0); // B
+    expectPlayingRows({});
+}
+
+TEST_F(PlayingRowTest, ARecoveredSetIsNotHighlightedUntilItPlays) {
+    startSet(QStringLiteral("ABA"));
+    ASSERT_EQ(AutoDJProcessor::ADJ_OK, pProcessor->toggleAutoDJ(false));
+    deck1.play.set(0.0);
+    deck1.slotEjectTrack(1.0);
+    ASSERT_TRUE(pProcessor->restoreQueueEntry(2, false));
+    showQueue();
+    expectPlayingRows({});
+
+    deck1.slotLoadTrack(m_tracks['A'], false);
+    deck1.fakeTrackLoadedEvent(m_tracks['A']);
+    ASSERT_EQ(AutoDJProcessor::ADJ_OK, pProcessor->toggleAutoDJ(true));
+    expectPlayingRows({2});
+}
+
+TEST_F(PlayingRowTest, ACollapsedTandaMarksItsHeader) {
+    play(QStringLiteral("ABCD"));
+    const QUuid tanda = m_pState->classify({1, 2}, TandaType::Tango);
+    ASSERT_FALSE(tanda.isNull());
+    // A new tanda is collapsed.
+    ASSERT_TRUE(m_pView->isHeaderRow(0));
+    EXPECT_EQ(QList<int>{0}, markedRows());
+    ASSERT_TRUE(m_pState->setCollapsed(tanda, false));
+    // The header and the track itself.
+    EXPECT_EQ((QList<int>{0, 1}), markedRows());
+}
+
+// The look of the playing row: a dark red band, a red bar, and larger bold text.
+class PlayingRowLookTest : public PlayingRowTest {
+  protected:
+    const QColor kBand{0x4a, 0x14, 0x14};
+    const QColor kRed{0xee, 0x44, 0x44};
+    const QColor kOutline{0xf0, 0xf0, 0xf0};
+    const QColor kSkinSelection{0x2c, 0x45, 0x4f};
+    const QColor kSkinFocus{0x0c, 0x0c, 0x0c};
+
+    // Puts the widget in a window with the rules the skins have.
+    void wearSkin() {
+        m_pWindow = std::make_unique<QWidget>();
+        m_pWindow->setStyleSheet(QStringLiteral(
+                "WTrackTableView { background-color: #0f0f0f; color: #d2d2d2;"
+                " alternate-background-color: #0a0a0a;"
+                " selection-color: #fff; selection-background-color: #2c454f; }"
+                "WTrackTableView::item:selected { background-color: #2c454f; }"
+                "WTrackTableView::item:!selected:focus { background-color: #0c0c0c;"
+                " outline: 1px solid #fff; color: #fff; }"));
+        m_pWindow->resize(700, 500);
+        m_pWidget->setParent(m_pWindow.get());
+        m_pWindow->show();
+        m_pWidget->show();
+        m_pWindow->activateWindow();
+        ASSERT_TRUE(QTest::qWaitForWindowActive(m_pWindow.get()));
+    }
+
+    QColor background(int row, int column = 0) const {
+        return m_pView->index(row, column)
+                .data(Qt::BackgroundRole)
+                .value<QBrush>()
+                .color();
+    }
+
+    QFont fontOf(int row) const {
+        return m_pView->index(row, 0).data(Qt::FontRole).value<QFont>();
+    }
+
+    void SetUp() override {
+        PlayingRowTest::SetUp();
+        resetStyle();
+    }
+
+    void TearDown() override {
+        m_pWidget.reset();
+        m_pWindow.reset();
+        resetStyle();
+        PlayingRowTest::TearDown();
+    }
+
+    PlayingRowStyle* style() {
+        return PlayingRowStyle::shared(config());
+    }
+
+    // The style lives as long as the process.
+    void resetStyle() {
+        style()->setAnimation(PlayingRowAnimation::None);
+        style()->setAnimationSpeed(1);
+        style()->setDimPercent(0);
+        style()->setAnimateTandaHeader(true);
+        style()->setEnlargePercent(PlayingRowStyle::kDefaultEnlargePercent);
+        style()->setReducedMotionForTest(false);
+        SelectionStyle::shared(config())->setMode(SelectionStyle::Mode::Outline);
+        SelectionStyle::shared(config())->setColor(SelectionStyle::defaultColor());
+    }
+
+    // Records which part of a widget is painted.
+    class PaintedArea : public QObject {
+      public:
+        explicit PaintedArea(QWidget* pWidget)
+                : m_pWidget(pWidget) {
+            pWidget->installEventFilter(this);
+        }
+        bool eventFilter(QObject* pObject, QEvent* pEvent) override {
+            if (pObject == m_pWidget && pEvent->type() == QEvent::Paint) {
+                rect |= static_cast<QPaintEvent*>(pEvent)->rect();
+            }
+            return false;
+        }
+        QRect rect;
+
+      private:
+        QWidget* m_pWidget;
+    };
+
+    // Shows the queue in the widget the app uses.
+    void showWidget() {
+        m_pWidget = std::make_unique<WTandaQueueView>(nullptr, config(), nullptr, 1.0);
+        QFont font = m_pWidget->font();
+        font.setPointSizeF(20.0);
+        m_pWidget->setTrackTableFont(font);
+        m_pWidget->setTrackTableRowHeight(40);
+        // loadTrackModel() needs a Library; this is what it calls.
+        m_pWidget->setModel(m_pView.get());
+        m_pWidget->resize(600, 400);
+    }
+
+    QList<int> rowHeights() const {
+        QList<int> heights;
+        for (int row = 0; row < m_pView->rowCount(); ++row) {
+            heights << m_pWidget->rowHeight(row);
+        }
+        return heights;
+    }
+
+    // The color at the left edge of each row.
+    QList<QColor> leftEdge() const {
+        const QImage image = m_pWidget->viewport()->grab().toImage();
+        const qreal scale = image.devicePixelRatio();
+        QList<QColor> colors;
+        for (int row = 0; row < m_pView->rowCount(); ++row) {
+            const int y = m_pWidget->rowViewportPosition(row) + m_pWidget->rowHeight(row) / 2;
+            colors << image.pixelColor(static_cast<int>(2 * scale), static_cast<int>(y * scale));
+        }
+        return colors;
+    }
+
+    // How much each row is dimmed, in percent.
+    QList<int> dimming() const {
+        QList<int> percents;
+        for (int row = 0; row < m_pView->rowCount(); ++row) {
+            percents << qRound(100 * m_pWidget->dimmingOfRow(row));
+        }
+        return percents;
+    }
+
+    // Whether the right edge of a row has the outline of the selection.
+    bool isOutlined(int row) const {
+        const int right = std::min(m_pWidget->viewport()->width(),
+                                  m_pWidget->horizontalHeader()->length() -
+                                          m_pWidget->horizontalHeader()->offset()) -
+                1;
+        const QImage image = m_pWidget->viewport()->grab().toImage();
+        const qreal scale = image.devicePixelRatio();
+        const int y = m_pWidget->rowViewportPosition(row) + m_pWidget->rowHeight(row) / 2;
+        return image.pixelColor(static_cast<int>(right * scale),
+                       static_cast<int>(y * scale)) == kOutline;
+    }
+
+    // How many pixels of a row have exactly this color.
+    int pixels(int row, const QColor& color) const {
+        const QImage image = m_pWidget->viewport()
+                                     ->grab(QRect(0,
+                                             m_pWidget->rowViewportPosition(row),
+                                             m_pWidget->viewport()->width(),
+                                             m_pWidget->rowHeight(row)))
+                                     .toImage();
+        int count = 0;
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                count += image.pixelColor(x, y) == color;
+            }
+        }
+        return count;
+    }
+
+    std::unique_ptr<QWidget> m_pWindow;
+    std::unique_ptr<WTandaQueueView> m_pWidget;
+};
+
+TEST_F(PlayingRowLookTest, TheBandCoversEveryCellOfThePlayingRowOnly) {
+    play(QStringLiteral("ABA"));
+    for (int column = 0; column < m_pView->columnCount(); ++column) {
+        EXPECT_EQ(kBand, background(0, column)) << column;
+        EXPECT_NE(kBand, background(1, column)) << column;
+        EXPECT_NE(kBand, background(2, column)) << column;
+    }
+    EXPECT_TRUE(fontOf(0).bold());
+    EXPECT_FALSE(fontOf(1).bold());
+    EXPECT_FALSE(fontOf(2).bold());
+}
+
+TEST_F(PlayingRowLookTest, TheBandReplacesACortinasColorWhileItPlays) {
+    play(QStringLiteral("ABC"));
+    const int typeColumn = m_pView->columnCount() - 1;
+    CortinaRegistry::instance().mark(m_ids['A']);
+    CortinaRegistry::instance().mark(m_ids['C']);
+    EXPECT_EQ(kBand, background(0));
+    EXPECT_EQ(kRed, m_pView->index(0, 0).data(Qt::ForegroundRole).value<QBrush>().color());
+    EXPECT_EQ(kRed, m_pView->index(0, typeColumn).data(Qt::ForegroundRole).value<QBrush>().color());
+    EXPECT_EQ(QStringLiteral("c"), m_pView->index(0, typeColumn).data().toString());
+    // One that waits keeps its color.
+    EXPECT_TRUE(background(2).isValid());
+    EXPECT_NE(kBand, background(2));
+    CortinaRegistry::instance().unmark(m_ids['A']);
+    CortinaRegistry::instance().unmark(m_ids['C']);
+}
+
+TEST_F(PlayingRowLookTest, TheRowIsTallerAndItsTextLarger) {
+    play(QStringLiteral("AAB"));
+    showWidget();
+    EXPECT_EQ((QList<int>{46, 40, 40}), rowHeights());
+    EXPECT_NEAR(23.0, fontOf(0).pointSizeF(), 0.01);
+
+    dragTo(1.0, 'B');
+    EXPECT_EQ((QList<int>{40, 46, 40}), rowHeights());
+
+    // An edit rebuilds the list.
+    model()->appendTrack(m_ids['C']);
+    EXPECT_EQ((QList<int>{40, 46, 40, 40}), rowHeights());
+
+    // The preferences change the size of every row.
+    m_pWidget->setTrackTableRowHeight(60);
+    EXPECT_EQ((QList<int>{60, 69, 60, 60}), rowHeights());
+    QFont font = m_pWidget->font();
+    font.setPointSizeF(10.0);
+    m_pWidget->setTrackTableFont(font);
+    EXPECT_NEAR(11.5, fontOf(1).pointSizeF(), 0.01);
+
+    // Stopped: nothing stands out.
+    ASSERT_EQ(AutoDJProcessor::ADJ_OK, pProcessor->toggleAutoDJ(false));
+    deck2.play.set(0.0);
+    EXPECT_EQ((QList<int>{60, 60, 60, 60}), rowHeights());
+}
+
+TEST_F(PlayingRowLookTest, TheBarIsPaintedAtTheLeftEdge) {
+    play(QStringLiteral("ABA"));
+    showWidget();
+    const QList<QColor> colors = leftEdge();
+    EXPECT_EQ(kRed, colors.at(0));
+    EXPECT_NE(kRed, colors.at(1));
+    EXPECT_NE(kRed, colors.at(2));
+}
+
+TEST_F(PlayingRowLookTest, SelectedRowsKeepTheirColorsInAnOutline) {
+    // A plays, B is a cortina, C and D are ordinary.
+    play(QStringLiteral("ABCD"));
+    CortinaRegistry::instance().mark(m_ids['B']);
+    showWidget();
+    wearSkin();
+    const QColor cortina = background(1);
+    EXPECT_GT(pixels(1, cortina), 1000);
+    QList<int> nearBlack;
+    for (const int row : {0, 1, 2}) {
+        EXPECT_FALSE(isOutlined(row)) << row;
+        nearBlack << pixels(row, kSkinFocus);
+    }
+
+    m_pWidget->selectAll();
+    m_pWidget->setFocus();
+    ASSERT_TRUE(m_pWidget->hasFocus());
+    EXPECT_GT(pixels(0, kBand), 1000);
+    EXPECT_GT(pixels(1, cortina), 1000);
+    for (const int row : {0, 1, 2}) {
+        EXPECT_TRUE(isOutlined(row)) << row;
+        EXPECT_EQ(0, pixels(row, kSkinSelection)) << row;
+        // The current cell, on screen.
+        m_pWidget->selectionModel()->setCurrentIndex(
+                m_pView->index(row, m_pWidget->columnAt(150)),
+                QItemSelectionModel::NoUpdate);
+        EXPECT_LE(pixels(row, kSkinFocus), nearBlack.at(row)) << row;
+    }
+    EXPECT_EQ(kRed, leftEdge().at(0));
+
+    m_pWidget->selectRow(2);
+    EXPECT_FALSE(isOutlined(1));
+    EXPECT_TRUE(isOutlined(2));
+
+    // The playing row breathes while it is selected.
+    m_pWidget->selectRow(0);
+    style()->setAnimation(PlayingRowAnimation::Breathe);
+    ASSERT_TRUE(m_pWidget->showAnimationAt(1600));
+    EXPECT_GT(pixels(0, QColor(0x7a, 0x1f, 0x1f)), 1000);
+    CortinaRegistry::instance().unmark(m_ids['B']);
+}
+
+TEST_F(PlayingRowLookTest, SelectedRowsCanBeFilledWithAColor) {
+    play(QStringLiteral("ABC"));
+    showWidget();
+    wearSkin();
+    m_pWidget->selectAll();
+    const QColor purple(0x40, 0x20, 0x90);
+    SelectionStyle* pSelection = SelectionStyle::shared(config());
+    pSelection->setColor(purple);
+    pSelection->setMode(SelectionStyle::Mode::Filled);
+    EXPECT_GT(pixels(1, purple), 1000);
+    EXPECT_EQ(0, pixels(1, kSkinSelection));
+    EXPECT_FALSE(isOutlined(1));
+    // The playing row still keeps its band.
+    EXPECT_GT(pixels(0, kBand), 1000);
+    EXPECT_EQ(0, pixels(0, purple));
+    EXPECT_TRUE(isOutlined(0));
+
+    // The font size is set through the same style sheet.
+    m_pWidget->setTrackTableFont(m_pWidget->font());
+    EXPECT_GT(pixels(1, purple), 1000);
+
+    pSelection->setMode(SelectionStyle::Mode::Outline);
+    EXPECT_EQ(0, pixels(1, purple));
+    EXPECT_TRUE(isOutlined(1));
+}
+
+TEST_F(PlayingRowLookTest, TheSpeedAppliesToEveryAnimation) {
+    play(QStringLiteral("AB"));
+    showWidget();
+    m_pWidget->show();
+    const int title = m_pView->summaryColumn();
+    m_pWidget->setItemDelegateForColumn(
+            title, m_pView->delegateForColumn(title, m_pWidget.get()));
+    m_pWidget->setColumnWidth(title, 12);
+    const auto titleAt = [&](qint64 elapsed) {
+        EXPECT_TRUE(m_pWidget->showAnimationAt(elapsed));
+        return m_pWidget->viewport()
+                ->grab(m_pWidget->visualRect(m_pView->index(0, title)))
+                .toImage();
+    };
+    for (const auto animation : {PlayingRowAnimation::Glide, PlayingRowAnimation::Scroll}) {
+        style()->setAnimation(animation);
+        style()->setAnimationSpeed(1);
+        const QImage usual = titleAt(3200);
+        const QImage start = titleAt(400);
+        ASSERT_NE(start, usual);
+        for (const int speed : {2, 4, 8}) {
+            style()->setAnimationSpeed(speed);
+            EXPECT_EQ(usual, titleAt(3200 / speed)) << speed;
+        }
+    }
+    // One breath takes 3.2 seconds at 1x and is brightest halfway.
+    style()->setAnimation(PlayingRowAnimation::Breathe);
+    for (const int speed : {1, 2, 4, 8}) {
+        style()->setAnimationSpeed(speed);
+        ASSERT_TRUE(m_pWidget->showAnimationAt(1600 / speed));
+        EXPECT_EQ(QColor(0x7a, 0x1f, 0x1f), background(0)) << speed;
+    }
+}
+
+TEST_F(PlayingRowLookTest, TheSizeIsASetting) {
+    play(QStringLiteral("AB"));
+    showWidget();
+    style()->setEnlargePercent(30);
+    EXPECT_EQ((QList<int>{52, 40}), rowHeights());
+    EXPECT_NEAR(26.0, fontOf(0).pointSizeF(), 0.01);
+    style()->setEnlargePercent(0);
+    EXPECT_EQ((QList<int>{40, 40}), rowHeights());
+    EXPECT_NEAR(20.0, fontOf(0).pointSizeF(), 0.01);
+    EXPECT_TRUE(fontOf(0).bold());
+}
+
+TEST_F(PlayingRowLookTest, WithoutAnAnimationNoTimerRuns) {
+    play(QStringLiteral("AB"));
+    showWidget();
+    m_pWidget->show();
+    EXPECT_FALSE(m_pWidget->isAnimationTimerActive());
+    EXPECT_FALSE(m_pWidget->showAnimationAt(1600));
+    style()->setAnimation(PlayingRowAnimation::Breathe);
+    EXPECT_TRUE(m_pWidget->isAnimationTimerActive());
+    style()->setAnimation(PlayingRowAnimation::None);
+    EXPECT_FALSE(m_pWidget->isAnimationTimerActive());
+}
+
+TEST_F(PlayingRowLookTest, BreathingBrightensTheBandOfThePlayingRowOnly) {
+    play(QStringLiteral("AB"));
+    showWidget();
+    m_pWidget->show();
+    style()->setAnimation(PlayingRowAnimation::Breathe);
+    const QColor other = background(1);
+    ASSERT_TRUE(m_pWidget->showAnimationAt(0));
+    EXPECT_EQ(QColor(0x3a, 0x10, 0x10), background(0));
+    ASSERT_TRUE(m_pWidget->showAnimationAt(1600));
+    EXPECT_EQ(QColor(0x7a, 0x1f, 0x1f), background(0));
+    EXPECT_EQ(other, background(1));
+}
+
+TEST_F(PlayingRowLookTest, AnAnimationFrameRepaintsOnlyThePlayingRow) {
+    play(QStringLiteral("ABC"));
+    showWidget();
+    m_pWidget->show();
+    style()->setAnimation(PlayingRowAnimation::Breathe);
+    QCoreApplication::processEvents();
+    PaintedArea painted(m_pWidget->viewport());
+    ASSERT_TRUE(m_pWidget->showAnimationAt(800));
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::UpdateRequest);
+    ASSERT_FALSE(painted.rect.isEmpty());
+    EXPECT_GE(painted.rect.top(), 0);
+    EXPECT_LE(painted.rect.bottom(), m_pWidget->rowHeight(0) - 1);
+}
+
+TEST_F(PlayingRowLookTest, AnimationsStopWhenNothingShouldMove) {
+    play(QStringLiteral("AB"));
+    showWidget();
+    m_pWidget->show();
+    style()->setAnimation(PlayingRowAnimation::Breathe);
+    ASSERT_TRUE(m_pWidget->showAnimationAt(1600));
+
+    style()->setReducedMotionForTest(true);
+    EXPECT_FALSE(m_pWidget->showAnimationAt(1600));
+    EXPECT_EQ(kBand, background(0)) << "back to the still look";
+    style()->setReducedMotionForTest(false);
+    ASSERT_TRUE(m_pWidget->showAnimationAt(1600));
+
+    m_pWidget->hide();
+    EXPECT_FALSE(m_pWidget->showAnimationAt(1600));
+    m_pWidget->show();
+    ASSERT_TRUE(m_pWidget->showAnimationAt(1600));
+
+    deck1.play.set(0.0);
+    EXPECT_FALSE(m_pWidget->showAnimationAt(1600));
+    EXPECT_EQ(kBand, background(0)) << "the band stays while the deck is paused";
+}
+
+TEST_F(PlayingRowLookTest, TheTitleMovesWhateverTheColumnWidth) {
+    play(QStringLiteral("AB"));
+    showWidget();
+    m_pWidget->show();
+    const int title = m_pView->summaryColumn();
+    m_pWidget->setItemDelegateForColumn(
+            title, m_pView->delegateForColumn(title, m_pWidget.get()));
+    ASSERT_FALSE(m_pView->index(0, title).data().toString().isEmpty());
+    for (const auto animation : {PlayingRowAnimation::Glide, PlayingRowAnimation::Scroll}) {
+        style()->setAnimation(animation);
+        m_pWidget->setColumnWidth(title, 500);
+        EXPECT_TRUE(m_pWidget->showAnimationAt(3500));
+        m_pWidget->setColumnWidth(title, 12);
+        EXPECT_TRUE(m_pWidget->showAnimationAt(3500));
+        EXPECT_EQ(kBand, background(0)) << "the band does not change";
+    }
+}
+
+TEST_F(PlayingRowLookTest, TheOtherTandasAreDimmedMost) {
+    // The tanda A B, the cortina C, and then the tanda D E.
+    play(QStringLiteral("ABCDE"));
+    showWidget();
+    CortinaRegistry::instance().mark(m_ids['C']);
+    const QUuid first = m_pState->classify({1, 2}, TandaType::Tango);
+    const QUuid second = m_pState->classify({4, 5}, TandaType::Vals);
+    ASSERT_TRUE(m_pState->setCollapsed(first, false));
+    ASSERT_TRUE(m_pState->setCollapsed(second, false));
+    // Header, A, B, C, header, D, E.
+    ASSERT_EQ(7, m_pView->rowCount());
+    EXPECT_EQ((QList<int>{0, 0, 0, 0, 0, 0, 0}), dimming()) << "off by default";
+
+    style()->setDimPercent(60);
+    EXPECT_EQ((QList<int>{21, 0, 21, 21, 60, 60, 60}), dimming());
+
+    // The other tandas are painted darker, the playing row is not.
+    const QImage dimmed = m_pWidget->viewport()->grab().toImage();
+    EXPECT_GT(pixels(1, kBand), 1000);
+    style()->setDimPercent(0);
+    EXPECT_NE(dimmed, m_pWidget->viewport()->grab().toImage());
+    style()->setDimPercent(60);
+
+    m_pWidget->selectRow(5);
+    EXPECT_EQ((QList<int>{21, 0, 21, 21, 60, 0, 60}), dimming()) << "selected";
+    m_pWidget->clearSelection();
+
+    // Collapsed, the header stands in for the playing track.
+    ASSERT_TRUE(m_pState->setCollapsed(first, true));
+    EXPECT_EQ((QList<int>{0, 21, 60, 60, 60}), dimming());
+
+    // Nothing plays.
+    ASSERT_EQ(AutoDJProcessor::ADJ_OK, pProcessor->toggleAutoDJ(false));
+    deck1.play.set(0.0);
+    EXPECT_EQ((QList<int>{0, 0, 0, 0, 0}), dimming());
+    CortinaRegistry::instance().unmark(m_ids['C']);
+}
+
+TEST_F(PlayingRowLookTest, WhileACortinaPlaysTheNextTandaStaysClearer) {
+    play(QStringLiteral("ABCD"));
+    showWidget();
+    CortinaRegistry::instance().mark(m_ids['A']);
+    const QUuid tanda = m_pState->classify({2, 3}, TandaType::Tango);
+    ASSERT_TRUE(m_pState->setCollapsed(tanda, false));
+    style()->setDimPercent(60);
+    // A plays, then the header, B and C, and D.
+    EXPECT_EQ((QList<int>{0, 21, 21, 21, 60}), dimming());
+    CortinaRegistry::instance().unmark(m_ids['A']);
+}
+
+TEST_F(PlayingRowLookTest, ACollapsedPlayingTandaMovesButItsArrowStays) {
+    play(QStringLiteral("ABCD"));
+    showWidget();
+    m_pWidget->show();
+    const int title = m_pView->summaryColumn();
+    m_pWidget->setItemDelegateForColumn(
+            title, m_pView->delegateForColumn(title, m_pWidget.get()));
+    ASSERT_FALSE(m_pState->classify({1, 2}, TandaType::Tango).isNull());
+    ASSERT_TRUE(m_pView->isHeaderRow(0));
+    const auto cellAt = [&](qint64 elapsed) {
+        EXPECT_TRUE(m_pWidget->showAnimationAt(elapsed));
+        return m_pWidget->viewport()
+                ->grab(m_pWidget->visualRect(m_pView->index(0, title)))
+                .toImage();
+    };
+    // The arrow is painted in the first 18 pixels.
+    const auto arrow = [](const QImage& cell) {
+        return cell.copy(0, 0, static_cast<int>(18 * cell.devicePixelRatio()), cell.height());
+    };
+    for (const int width : {60, 500}) {
+        m_pWidget->setColumnWidth(title, width);
+        for (const auto animation : {PlayingRowAnimation::Glide, PlayingRowAnimation::Scroll}) {
+            style()->setAnimation(animation);
+            const QImage start = cellAt(0);
+            const QImage later = cellAt(3500);
+            EXPECT_NE(start, later) << width;
+            EXPECT_EQ(arrow(start), arrow(later)) << width;
+        }
+    }
+}
+
+TEST_F(PlayingRowLookTest, TheWholePlayingTandaIsLarger) {
+    // The tanda A B and the tanda C D.
+    play(QStringLiteral("ABCD"));
+    showWidget();
+    const QUuid first = m_pState->classify({1, 2}, TandaType::Tango);
+    const QUuid second = m_pState->classify({3, 4}, TandaType::Vals);
+    ASSERT_TRUE(m_pState->setCollapsed(first, false));
+    ASSERT_TRUE(m_pState->setCollapsed(second, false));
+    // Header, A, B, header, C, D.
+    EXPECT_EQ((QList<int>{46, 46, 46, 40, 40, 40}), rowHeights());
+    for (const int row : {0, 1, 2}) {
+        EXPECT_NEAR(23.0, fontOf(row).pointSizeF(), 0.01) << row;
+    }
+    // Only the playing track is bold and red.
+    EXPECT_TRUE(fontOf(1).bold());
+    EXPECT_FALSE(fontOf(2).bold());
+    EXPECT_NE(kBand, background(2));
+
+    // The next track of the tanda plays: A has played and stays large.
+    dragTo(1.0, 'C');
+    EXPECT_EQ((QList<int>{46, 46, 46, 40, 40, 40}), rowHeights());
+    EXPECT_FALSE(fontOf(1).bold());
+    EXPECT_NEAR(23.0, fontOf(1).pointSizeF(), 0.01);
+    EXPECT_TRUE(fontOf(2).bold());
+
+    // Then the next tanda.
+    dragTo(-1.0, 'D');
+    EXPECT_EQ((QList<int>{40, 40, 40, 46, 46, 46}), rowHeights());
+    EXPECT_NEAR(23.0, fontOf(5).pointSizeF(), 0.01);
+}
+
+TEST_F(PlayingRowLookTest, TwoListsMoveTogether) {
+    play(QStringLiteral("AB"));
+    showWidget();
+    m_pWidget->show();
+    // The docked queue, which is opened later.
+    WTandaQueueView docked(nullptr, config(), nullptr, 1.0);
+    docked.setModel(m_pView.get());
+    docked.resize(600, 400);
+    const int title = m_pView->summaryColumn();
+    const QList<WTandaQueueView*> views{m_pWidget.get(), &docked};
+    for (WTandaQueueView* pView : views) {
+        pView->setItemDelegateForColumn(title, m_pView->delegateForColumn(title, pView));
+        pView->setColumnWidth(title, 1000);
+    }
+    const auto left = [&](const WTandaQueueView* pView) {
+        const auto* pDelegate = qobject_cast<PlayingTitleDelegate*>(
+                pView->itemDelegateForColumn(title));
+        EXPECT_EQ(0, pDelegate->movingRow());
+        const QList<double> lefts = pDelegate->movingLefts(
+                m_pView->index(0, title), QRect(0, 0, 1000, 40));
+        return lefts.first();
+    };
+    style()->setAnimation(PlayingRowAnimation::Scroll);
+    style()->setAnimationSpeed(4);
+    QTest::qWait(700);
+    docked.show();
+    QTest::qWait(500);
+    // 200 pixels a second, and a frame may lie between the two.
+    EXPECT_LT(left(m_pWidget.get()), -100.0);
+    EXPECT_NEAR(left(m_pWidget.get()), left(&docked), 30.0);
+}
+
+TEST_F(PlayingRowLookTest, AnimatingTheTandaHeaderIsASetting) {
+    play(QStringLiteral("ABCD"));
+    showWidget();
+    m_pWidget->show();
+    const int title = m_pView->summaryColumn();
+    m_pWidget->setItemDelegateForColumn(
+            title, m_pView->delegateForColumn(title, m_pWidget.get()));
+    const QUuid tanda = m_pState->classify({1, 2}, TandaType::Tango);
+    ASSERT_TRUE(m_pView->isHeaderRow(0));
+    for (const auto animation : {PlayingRowAnimation::Glide,
+                 PlayingRowAnimation::Scroll,
+                 PlayingRowAnimation::Breathe}) {
+        style()->setAnimation(animation);
+        style()->setAnimateTandaHeader(true);
+        const QColor still = background(0);
+        EXPECT_TRUE(m_pWidget->showAnimationAt(1600));
+        style()->setAnimateTandaHeader(false);
+        EXPECT_EQ(still, background(0));
+        EXPECT_FALSE(m_pWidget->showAnimationAt(1600));
+        EXPECT_EQ(still, background(0));
+
+        // The track itself always is.
+        ASSERT_TRUE(m_pState->setCollapsed(tanda, false));
+        EXPECT_TRUE(m_pWidget->showAnimationAt(1600));
+        ASSERT_TRUE(m_pState->setCollapsed(tanda, true));
+    }
+}
+
+TEST_F(PlayingRowLookTest, ACollapsedPlayingTandaBreathesInItsOwnColor) {
+    play(QStringLiteral("ABCD"));
+    showWidget();
+    m_pWidget->show();
+    ASSERT_FALSE(m_pState->classify({1, 2}, TandaType::Tango).isNull());
+    const auto text = [this] {
+        return m_pView->index(0, m_pView->summaryColumn())
+                .data(Qt::ForegroundRole)
+                .value<QBrush>()
+                .color();
+    };
+    const QColor still = background(0);
+    const QColor stillText = text();
+    style()->setAnimation(PlayingRowAnimation::Breathe);
+    ASSERT_TRUE(m_pWidget->showAnimationAt(0));
+    const QColor dim = background(0);
+    EXPECT_LT(dim.lightness(), still.lightness());
+    EXPECT_LT(text().alphaF(), 0.7);
+    ASSERT_TRUE(m_pWidget->showAnimationAt(1600));
+    EXPECT_GT(background(0).lightness(), still.lightness());
+    EXPECT_NEAR(still.hsvHueF(), background(0).hsvHueF(), 0.02);
+    EXPECT_EQ(stillText, text());
+
+    // Stopped, it looks as before.
+    style()->setAnimation(PlayingRowAnimation::None);
+    EXPECT_EQ(still, background(0));
+    EXPECT_EQ(stillText, text());
+}
+
+TEST_F(PlayingRowLookTest, ACollapsedTandaStandsInForItsPlayingTrack) {
+    play(QStringLiteral("ABCD"));
+    showWidget();
+    const QUuid tanda = m_pState->classify({1, 2}, TandaType::Tango);
+    ASSERT_FALSE(tanda.isNull());
+    // The header keeps its color, and gets the bar and the size.
+    ASSERT_EQ(3, m_pView->rowCount());
+    EXPECT_NE(kBand, background(0));
+    EXPECT_EQ(kRed, leftEdge().at(0));
+    EXPECT_EQ((QList<int>{46, 40, 40}), rowHeights());
+    EXPECT_NEAR(23.0, fontOf(0).pointSizeF(), 0.01);
+
+    // Expanded, the track itself has the bar and the whole tanda the size.
+    ASSERT_TRUE(m_pState->setCollapsed(tanda, false));
+    EXPECT_EQ((QList<int>{46, 46, 46, 40, 40}), rowHeights());
+    EXPECT_NE(kRed, leftEdge().at(0));
+    EXPECT_EQ(kRed, leftEdge().at(1));
+    EXPECT_TRUE(fontOf(0).bold());
 }
 
 TEST_F(AutoDJProcessorTest, ResumeLoadsTheSelectedEntryWithoutPlaying) {

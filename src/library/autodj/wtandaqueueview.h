@@ -18,6 +18,8 @@ class QAction;
 class QDragEnterEvent;
 class QDragMoveEvent;
 class QDropEvent;
+class QPainter;
+class PlayingRowStyle;
 class QMenu;
 class TandaQueueModel;
 class TandaQueueState;
@@ -41,16 +43,35 @@ class WTandaQueueView final : public WTandaView {
             Library* pLibrary,
             double backgroundColorOpacity);
 
+    ~WTandaQueueView() override;
+
+    void setModel(QAbstractItemModel* pModel) override;
+
+    /// Shows the playing row as it is this long into its animation, and
+    /// repaints only what moved. False when nothing moves now.
+    bool showAnimationAt(qint64 elapsed);
+    /// How much a row is dimmed, from 0 to 1, because another row plays.
+    double dimmingOfRow(int row) const;
+    bool isAnimationTimerActive() const {
+        return m_animationTimer.isActive();
+    }
+
+  public slots:
+    void setTrackTableFont(const QFont& font) override;
+    void setTrackTableRowHeight(int rowHeight) override;
+
   protected:
     void mouseMoveEvent(QMouseEvent* pEvent) override;
     void dragEnterEvent(QDragEnterEvent* pEvent) override;
     void dragMoveEvent(QDragMoveEvent* pEvent) override;
+    void dragLeaveEvent(QDragLeaveEvent* pEvent) override;
     void dropEvent(QDropEvent* pEvent) override;
     // Drag-and-drop and the keyboard both move tracks through here. A move
     // that includes the playing track is refused as a whole.
     void moveRows(QList<int> selectedRows, int destRow) override;
     void keyPressEvent(QKeyEvent* pEvent) override;
     void paintEvent(QPaintEvent* pEvent) override;
+    bool outlinesSelectedRow(int row) const override;
     // Tanda-specific wording for the hide/remove confirmation when the selection
     // includes one or more tanda headers; otherwise defers to the track wording.
     bool overrideHideRemoveConfirmationText(
@@ -59,7 +80,23 @@ class WTandaQueueView final : public WTandaView {
     void prepareTrackMenu(
             WTrackMenu* pTrackMenu, const QModelIndexList& indices) override;
 
+  private slots:
+    /// Makes the playing row taller, and every other row the usual height.
+    void updateRowHeights();
+    /// The DJ changed the size or the animation of the playing row.
+    void updatePlayingRowStyle();
+    /// Another row plays, or the list was rebuilt.
+    void playingRowMoved();
+
   private:
+    void updatePlayingFont();
+    void updateAnimationTimer();
+    void animationTick();
+    void setDragOver(bool over);
+    void dimRows(QPainter* pPainter, int firstRow, int lastRow) const;
+    /// Back to the look without animation.
+    void stopAnimation();
+    bool canAnimate() const;
     /// What edits the shown tandas, or null when they cannot be edited.
     TandaEditor* editor() const;
     TandaQueueState* tandaState() const;
@@ -111,6 +148,11 @@ class WTandaQueueView final : public WTandaView {
     QAction* m_pRemoveAction;
     QAction* m_pMoveUpAction;
     QAction* m_pMoveDownAction;
+    PlayingRowStyle* const m_pPlayingRowStyle;
+    // While something is dragged over the queue, nothing is dimmed.
+    bool m_dragOver{false};
+    QTimer m_animationTimer;
+    bool m_animating{false};
     QTimer m_pauseBlinkTimer;
     bool m_pauseBlinkOn{true};
 };

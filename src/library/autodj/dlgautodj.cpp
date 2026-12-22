@@ -335,12 +335,10 @@ DlgAutoDJ::DlgAutoDJ(WLibrary* parent,
             &AutoDJProcessor::stopGuardArmedChanged,
             this,
             &DlgAutoDJ::slotStopGuardArmedChanged);
-    // Highlight the currently playing track (in red) in Tango DJ mode.
     connect(&PlayerInfo::instance(),
             &PlayerInfo::currentPlayingTrackChanged,
             this,
             [this](TrackPointer) {
-                updateNowPlaying();
                 refreshTangoModeUi();
             });
 
@@ -634,7 +632,6 @@ void DlgAutoDJ::refreshTangoModeUi() {
     } else {
         m_pSetTimeTimer->stop();
     }
-    updateNowPlaying();
     updateSetEndTime();
 }
 
@@ -654,15 +651,6 @@ void DlgAutoDJ::nudgeCortinaLength(int delta) {
 void DlgAutoDJ::updateCortinaLengthReadout() {
     const int seconds = static_cast<int>(std::lround(m_pCortinaLengthControl->get()));
     labelCortinaLengthValue->setText(tr("%1 s").arg(seconds));
-}
-
-void DlgAutoDJ::updateNowPlaying() {
-    // Only mark the now-playing track in Tango DJ mode.
-    TrackPointer pTrack;
-    if (m_pKeepQueueControl->toBool()) {
-        pTrack = PlayerInfo::instance().getCurrentPlayingTrack();
-    }
-    m_pAutoDJTableModel->setNowPlayingTrack(pTrack ? pTrack->getId() : TrackId());
 }
 
 void DlgAutoDJ::updateSetEndTime() {
