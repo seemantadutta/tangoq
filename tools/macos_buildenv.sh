@@ -73,13 +73,20 @@ case "$1" in
         mkdir -p "${BUILDENV_BASEPATH}"
         if [ ! -d "${BUILDENV_PATH}" ]; then
             if [ "$1" != "--profile" ]; then
-                echo "Build environment $BUILDENV_NAME not found in mixxx repository, downloading https://downloads.mixxx.org/dependencies/${BUILDENV_BRANCH}/macOS/${BUILDENV_NAME}.zip"
-                http_code=$(curl -sI -w "%{http_code}" "https://downloads.mixxx.org/dependencies/${BUILDENV_BRANCH}/macOS/${BUILDENV_NAME}.zip" -o /dev/null)
-                if [ "$http_code" -ne 200 ]; then
-                    echo "Downloading  failed with HTTP status code: $http_code"
-                    exit 1
+                url="https://downloads.mixxx.org/dependencies/${BUILDENV_BRANCH}/macOS/${BUILDENV_NAME}.zip"
+                echo "Downloading $url"
+                # A reset can leave a partial ZIP. Let curl rewind its own output
+                # on retries and only verify a completed transfer.
+                if ! curl --fail --location --silent --show-error \
+                        --retry 3 --retry-all-errors --connect-timeout 20 \
+                        --speed-limit 1024 --speed-time 60 --max-time 900 \
+                        --output "${BUILDENV_PATH}.zip" "$url"; then
+                    echo "Failed to download $url after retries" >&2
+                    if [ -n "${GITHUB_ENV}" ]; then
+                        exit 1
+                    fi
+                    return 1
                 fi
-                curl "https://downloads.mixxx.org/dependencies/${BUILDENV_BRANCH}/macOS/${BUILDENV_NAME}.zip" -o "${BUILDENV_PATH}.zip"
                 OBSERVED_SHA256=$(shasum -a 256 "${BUILDENV_PATH}.zip"|cut -f 1 -d' ')
                 if [[ "$OBSERVED_SHA256" == "$BUILDENV_SHA256" ]]; then
                     echo "Download matched expected SHA256 sum $BUILDENV_SHA256"
