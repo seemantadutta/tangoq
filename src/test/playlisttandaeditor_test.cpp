@@ -822,7 +822,7 @@ TEST_F(PlaylistTandaEditorTest, APlaylistShowsCortinasButNotPerformances) {
     model.setEditor(&editor);
     model.setPlaylistMode(true);
     CortinaRegistry::instance().mark(m_a);
-    PerformanceRegistry::instance().mark(m_b);
+    PerformanceRegistry::instance().mark(&source, 1);
     // The type column is the one where the cortina shows its "c".
     int column = -1;
     for (int candidate = 0; candidate < model.columnCount(); ++candidate) {
@@ -837,7 +837,7 @@ TEST_F(PlaylistTandaEditorTest, APlaylistShowsCortinasButNotPerformances) {
     const QString second = model.index(1, column).data(Qt::DisplayRole).toString();
     const QVariant secondBackground = model.index(1, column).data(Qt::BackgroundRole);
     CortinaRegistry::instance().unmark(m_a);
-    PerformanceRegistry::instance().unmark(m_b);
+    PerformanceRegistry::instance().unmark(1);
     EXPECT_EQ(QStringLiteral("c"), first);
     EXPECT_TRUE(second.isEmpty());
     EXPECT_FALSE(secondBackground.isValid());

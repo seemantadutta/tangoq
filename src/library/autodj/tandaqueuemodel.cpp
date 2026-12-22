@@ -288,7 +288,7 @@ QVariant TandaQueueModel::data(const QModelIndex& proxyIndex, int role) const {
             // A performance mark is a queue matter: playlists show cortinas
             // only (2026-12-06).
             performance = !cortina && !m_playlistMode &&
-                    PerformanceRegistry::instance().contains(trackId);
+                    m_pPlaylistModel->isPerformanceRow(pRow->sourceRow);
         }
         QColor background;
         if (m_pColorPalette->colorCodingEnabled()) {

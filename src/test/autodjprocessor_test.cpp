@@ -426,13 +426,13 @@ class PerformanceRowsTest : public AutoDJProcessorTest {
     }
     void TearDown() override {
         for (const TrackId& id : std::as_const(m_ids)) {
-            PerformanceRegistry::instance().unmark(id);
+            PerformanceRegistry::instance().unmarkTrack(id);
             CortinaRegistry::instance().unmark(id);
         }
         AutoDJProcessorTest::TearDown();
     }
     bool isPerformance(int row) const {
-        return PerformanceRegistry::instance().contains(m_ids[row]);
+        return m_pModel->isPerformanceRow(row);
     }
     QList<int> pauses() const {
         QList<int> rows;
@@ -446,6 +446,20 @@ class PerformanceRowsTest : public AutoDJProcessorTest {
     PlaylistTableModel* m_pModel{};
     QList<TrackId> m_ids;
 };
+
+TEST_F(PerformanceRowsTest, PerformanceBelongsToOneEntryAndKeepsIndependentPause) {
+    m_pModel->appendTrack(m_ids[2]);
+    m_pModel->togglePauseAfterRow(1);
+    m_pModel->togglePerformanceRows({2});
+    EXPECT_TRUE(m_pModel->isPerformanceRow(2));
+    EXPECT_FALSE(m_pModel->isPerformanceRow(5));
+    m_pModel->togglePerformanceRows({2});
+    EXPECT_EQ(QList<int>({1}), pauses());
+    m_pModel->togglePerformanceRows({2});
+    m_pModel->removeTrack(m_pModel->index(2, 0));
+    EXPECT_FALSE(m_pModel->isPerformanceRow(4));
+    EXPECT_EQ(QList<int>({1}), pauses());
+}
 
 TEST_F(PerformanceRowsTest, MarksAndUnmarksRowsApart) {
     m_pModel->togglePerformanceRows({1, 3});

@@ -408,6 +408,7 @@ void SetlogFeature::slotGetNewPlaylist() {
         markTangoSessionEnded(
                 m_pLibrary->trackCollectionManager()->internalCollection()->database(),
                 endedPlaylistId);
+        emit tangoSessionEnded();
         m_shownAsCurrentCheckedMs = 0;
         if (m_currentPlaylistId != kInvalidPlaylistId) {
             closeTangoSession();
@@ -858,10 +859,9 @@ int SetlogFeature::createTangoSessionPlaylist(
     return pPlaylistDao->createPlaylist(name, PlaylistDAO::PLHT_SET_LOG);
 }
 
-void SetlogFeature::slotTangoTrackStarted(const TangoPlay& play) {
-    const TrackPointer& pTrack = play.track;
-    if (!pTrack || !isTangoHistory()) {
-        return;
+int SetlogFeature::openTangoSession() {
+    if (!isTangoHistory()) {
+        return kInvalidPlaylistId;
     }
     // One session per night: it opens with the first track TangoQ plays and
     // stays open through stops and pause marks until the queue is reset.
@@ -876,7 +876,7 @@ void SetlogFeature::slotTangoTrackStarted(const TangoPlay& play) {
         }
         if (playlistId == kInvalidPlaylistId) {
             qWarning() << "Could not create the TangoQ history session";
-            return;
+            return kInvalidPlaylistId;
         }
         m_currentPlaylistId = playlistId;
         m_playlistDao.setCurrentHistoryPlaylistId(m_currentPlaylistId);
@@ -884,8 +884,14 @@ void SetlogFeature::slotTangoTrackStarted(const TangoPlay& play) {
         // current (see slotGetNewPlaylist()).
         slotPlaylistTableChanged(m_currentPlaylistId);
     }
-    // Every play is logged, repeats included: the processor reports each
-    // track once, when it starts.
+    return m_currentPlaylistId;
+}
+
+void SetlogFeature::slotTangoTrackStarted(const TangoPlay& play) {
+    const TrackPointer& pTrack = play.track;
+    if (!pTrack || m_currentPlaylistId == kInvalidPlaylistId) {
+        return;
+    }
     logPlayedTrack(pTrack);
     // Save how it was played next to its row, so the history keeps its role
     // and tanda even after the marks or tandas change.

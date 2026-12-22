@@ -573,7 +573,7 @@ TEST_F(TandaQueueDaoTest, TandaTypeColumnMarksPerformanceTracks) {
     const int typeCol = model.columnCount() - 1;
 
     EXPECT_TRUE(model.data(model.index(0, typeCol)).toString().isEmpty());
-    PerformanceRegistry::instance().mark(a);
+    PerformanceRegistry::instance().mark(&source, 0);
     EXPECT_EQ(QStringLiteral("p"),
             model.data(model.index(0, typeCol)).toString());
 
@@ -584,7 +584,7 @@ TEST_F(TandaQueueDaoTest, TandaTypeColumnMarksPerformanceTracks) {
             model.data(model.index(0, typeCol)).toString());
 
     CortinaRegistry::instance().unmark(a);
-    PerformanceRegistry::instance().unmark(a);
+    PerformanceRegistry::instance().unmark(0);
     EXPECT_TRUE(model.data(model.index(0, typeCol)).toString().isEmpty());
 }
 
@@ -656,7 +656,7 @@ TEST_F(TandaQueueDaoTest, HeadersAndSpecialTracksUseCategoryColors) {
     palette.setBase(TandaColorCategory::Vals,
             TandaColorPalette::defaultBase(TandaColorCategory::Vals));
 
-    PerformanceRegistry::instance().mark(special);
+    PerformanceRegistry::instance().mark(&source, 3);
     EXPECT_EQ(palette.base(TandaColorCategory::Performance), backgroundForRow(4));
     // The model keeps a deterministic fallback if marks somehow coexist even
     // though the menu normally makes them mutually exclusive.
@@ -677,7 +677,7 @@ TEST_F(TandaQueueDaoTest, HeadersAndSpecialTracksUseCategoryColors) {
             model.data(model.index(4, typeColumn), Qt::DisplayRole).toString());
 
     CortinaRegistry::instance().unmark(special);
-    PerformanceRegistry::instance().unmark(special);
+    PerformanceRegistry::instance().unmark(3);
 }
 
 TEST_F(TandaQueueDaoTest, RemoveHeaderExpandsToTandaMembers) {

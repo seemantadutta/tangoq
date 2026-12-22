@@ -32,7 +32,7 @@ TangoPlay describe(const TrackPointer& pTrack,
     const TrackId trackId = pTrack->getId();
     if (CortinaRegistry::instance().contains(trackId)) {
         play.role = TangoPlayRole::Cortina;
-    } else if (PerformanceRegistry::instance().contains(trackId)) {
+    } else if (PerformanceRegistry::instance().contains(oneBasedQueuePosition - 1, trackId)) {
         play.role = TangoPlayRole::Performance;
     }
     const TandaSpan* pSpan = pTandaState

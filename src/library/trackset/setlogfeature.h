@@ -65,9 +65,11 @@ class SetlogFeature : public BasePlaylistFeature {
     static void tangoSessionJoined(const QSqlDatabase& database, int playlistId);
 
     static QString sessionKey(const QSqlDatabase& database, int playlistId);
-    int currentSessionId() const {
-        return m_currentPlaylistId;
-    }
+    // Open or continue History even when the first play is already logged.
+    int openTangoSession();
+
+  signals:
+    void tangoSessionEnded();
 
   public slots:
     void onRightClick(const QPoint& globalPos) override;
@@ -80,8 +82,7 @@ class SetlogFeature : public BasePlaylistFeature {
     void slotGetNewPlaylist();
     void activate() override;
     void activateChild(const QModelIndex& index) override;
-    // TangoQ history: log a track TangoQ started, opening a session if none
-    // is open, and end the session when the queue is reset.
+    // Log a play in the open session, and end the session on queue reset.
     void slotTangoTrackStarted(const TangoPlay& play);
     void slotTangoSetReset();
 

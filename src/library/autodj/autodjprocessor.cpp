@@ -6,6 +6,7 @@
 
 #include "engine/channels/enginedeck.h"
 #include "library/autodj/cortinaregistry.h"
+#include "library/autodj/performanceregistry.h"
 #include "library/basetracktablemodel.h"
 #include "library/columncache.h"
 #include "mixer/basetrackplayer.h"
@@ -1742,6 +1743,7 @@ bool AutoDJProcessor::maybeHoldForAnnouncement(DeckAttributes* pDeck) {
 }
 
 void AutoDJProcessor::updatePauseAfterDeckControl() {
+    QHash<QString, int> deckRows;
     qint64 deckBits = 0;
     // Deliberately not gated on Auto DJ running: marks are set while it is
     // stopped, which is exactly when the DJ is looking at the decks.
@@ -1751,6 +1753,7 @@ void AutoDJProcessor::updatePauseAfterDeckControl() {
                 continue;
             }
             const int row = keepQueueRowForDeck(pDeck.get());
+            deckRows.insert(pDeck->group, row);
             if (row >= 0 &&
                     (m_pAutoDJTableModel->isPauseAfterRow(row) ||
                             (m_bPauseAfterPending && pDeck->isPlaying()))) {
@@ -1758,6 +1761,7 @@ void AutoDJProcessor::updatePauseAfterDeckControl() {
             }
         }
     }
+    PerformanceRegistry::instance().setDeckRows(deckRows);
     const double value = static_cast<double>(deckBits);
     if (m_pauseAfterDecks.get() != value) {
         m_pauseAfterDecks.set(value);

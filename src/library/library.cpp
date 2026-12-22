@@ -95,8 +95,6 @@ Library::Library(
     CortinaRegistry::instance().attachDatabase(
             m_pTrackCollectionManager->internalCollection()->database());
 
-    PerformanceRegistry::instance().attachDatabase(
-            m_pTrackCollectionManager->internalCollection()->database());
     m_pResume = std::make_unique<QueueResume>(
             m_pTrackCollectionManager->internalCollection()->database());
 
@@ -146,10 +144,13 @@ Library::Library(
             &AutoDJFeature::tangoTrackStarted,
             pSetlogFeature,
             [this, pSetlogFeature, queue](const TangoPlay& play, int row) {
-                pSetlogFeature->slotTangoTrackStarted(play);
+                const int session = pSetlogFeature->openTangoSession();
+                if (!m_pResume->consumeReplay(*queue, row, session)) {
+                    pSetlogFeature->slotTangoTrackStarted(play);
+                }
                 m_pResume->save(*queue,
                         row,
-                        pSetlogFeature->currentSessionId(),
+                        session,
                         play.live,
                         false);
             });
@@ -161,9 +162,12 @@ Library::Library(
     connect(processor, &AutoDJProcessor::liveChanged, this, [this](bool live) {
         m_pResume->setLive(live);
     });
-    connect(processor, &AutoDJProcessor::keepQueueSetReset, this, [this]() {
+    const auto endSession = [this]() {
         m_pResume->clear();
-    });
+        PerformanceRegistry::instance().clear();
+    };
+    connect(processor, &AutoDJProcessor::keepQueueSetReset, this, endSession);
+    connect(pSetlogFeature, &SetlogFeature::tangoSessionEnded, this, endSession);
     connect(processor,
             &AutoDJProcessor::queueRestored,
             this,
@@ -327,6 +331,8 @@ void Library::resumeQueue() {
     auto* processor = m_pAutoDJFeature->autoDJProcessor();
     auto* queue = processor->getTableModel();
     queue->restoreQueuePauses();
+    PerformanceRegistry::instance().attachDatabase(
+            m_pTrackCollectionManager->internalCollection()->database(), queue);
     const auto point = m_pResume->resolve(*queue);
     if (point.row >= 0) {
         processor->restoreQueueEntry(point.row, point.live);

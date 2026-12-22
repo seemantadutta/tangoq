@@ -432,18 +432,16 @@ const QSet<TrackId>& BaseTrackTableModel::duplicateTrackIds() const {
 }
 
 bool BaseTrackTableModel::isPauseAfterRow(int row) const {
-    return m_pauseAfterRows.contains(row);
+    return m_pauseAfterRows.contains(row) || PerformanceRegistry::instance().pausesAfter(this, row);
 }
 
 void BaseTrackTableModel::togglePauseAfterRow(int row) {
-    // QHash::remove() returns bool in Qt 6; "did not remove" means it was not
-    // marked, so this toggles it on. Comparing the result against 0 reads as a
-    // count and MSVC flags the bool/int mix.
-    if (!m_pauseAfterRows.remove(row)) {
-        const TrackId trackId(
-                rawSiblingValue(index(row, 0), ColumnCache::COLUMN_LIBRARYTABLE_ID));
-        m_pauseAfterRows.insert(row, PauseMark{trackId, stableRowId(row)});
+    if (isPauseAfterRow(row)) {
+        clearPauseAfterRow(row);
+        return;
     }
+    const TrackId trackId(rawSiblingValue(index(row, 0), ColumnCache::COLUMN_LIBRARYTABLE_ID));
+    m_pauseAfterRows.insert(row, PauseMark{trackId, stableRowId(row)});
     emit pauseMarkEdited(stableRowId(row), isPauseAfterRow(row));
     emit pauseAfterRowsChanged();
     if (rowCount() > 0) {
@@ -453,60 +451,21 @@ void BaseTrackTableModel::togglePauseAfterRow(int row) {
     }
 }
 
-void BaseTrackTableModel::togglePerformanceRows(const QList<int>& rows) {
-    QList<TrackId> trackIds;
-    for (int row : rows) {
-        const TrackId trackId = getTrackId(index(row, 0));
-        if (trackId.isValid()) {
-            trackIds.append(trackId);
-        }
-    }
-    if (trackIds.isEmpty()) {
-        return;
-    }
-    PerformanceRegistry& performances = PerformanceRegistry::instance();
-    bool allPerformances = true;
-    for (const TrackId& trackId : std::as_const(trackIds)) {
-        if (!performances.contains(trackId)) {
-            allPerformances = false;
-            break;
-        }
-    }
-    if (allPerformances) {
-        for (const TrackId& trackId : std::as_const(trackIds)) {
-            performances.unmark(trackId);
-        }
-        dropPerformancePauses(rows);
-        return;
-    }
-    for (const TrackId& trackId : std::as_const(trackIds)) {
-        // A track is a cortina or a performance, never both.
-        CortinaRegistry::instance().unmark(trackId);
-        performances.mark(trackId);
-    }
-    for (int row : rows) {
-        if (!isPauseAfterRow(row)) {
-            togglePauseAfterRow(row);
-        }
-        if (row > 0 && !isPauseAfterRow(row - 1)) {
-            togglePauseAfterRow(row - 1);
-        }
-    }
+bool BaseTrackTableModel::isPerformanceRow(int row) const {
+    return PerformanceRegistry::instance().contains(this, row);
 }
 
-void BaseTrackTableModel::dropPerformancePauses(const QList<int>& rows) {
-    const auto isPerformanceRow = [this](int row) {
-        return row >= 0 && row < rowCount() &&
-                PerformanceRegistry::instance().contains(getTrackId(index(row, 0)));
-    };
+void BaseTrackTableModel::togglePerformanceRows(const QList<int>& rows) {
+    auto& performances = PerformanceRegistry::instance();
+    const bool remove = std::all_of(rows.cbegin(),
+            rows.cend(),
+            [this](int row) { return isPerformanceRow(row); });
     for (int row : rows) {
-        // The pause after this row is also the pause before the next one.
-        if (!isPerformanceRow(row + 1)) {
-            clearPauseAfterRow(row);
-        }
-        // The pause before it is also the pause after the row above.
-        if (row > 0 && !isPerformanceRow(row - 1)) {
-            clearPauseAfterRow(row - 1);
+        if (remove) {
+            performances.unmark(row);
+        } else {
+            CortinaRegistry::instance().unmark(getTrackId(index(row, 0)));
+            performances.mark(this, row);
         }
     }
 }
@@ -538,20 +497,14 @@ void BaseTrackTableModel::toggleCortinaRows(const QList<int>& rows) {
     }
     // A track is a cortina or a performance, never both. A performance set
     // as a cortina loses the pauses it brought.
-    QList<int> performanceRows;
-    for (int row : rows) {
-        if (PerformanceRegistry::instance().contains(getTrackId(index(row, 0)))) {
-            performanceRows.append(row);
-        }
-    }
     for (const TrackId& trackId : std::as_const(trackIds)) {
-        PerformanceRegistry::instance().unmark(trackId);
+        PerformanceRegistry::instance().unmarkTrack(trackId);
         cortinas.mark(trackId);
     }
-    dropPerformancePauses(performanceRows);
 }
 
 void BaseTrackTableModel::clearPauseAfterRow(int row) {
+    PerformanceRegistry::instance().consumePause(this, row);
     if (!m_pauseAfterRows.remove(row)) {
         // Nothing was marked on this row, so there is nothing to announce.
         return;
@@ -728,6 +681,7 @@ void BaseTrackTableModel::setShowCortinaMarks(bool enable) {
                 &PerformanceRegistry::performanceMarksChanged,
                 this,
                 [this]() {
+                    emit pauseAfterRowsChanged();
                     if (rowCount() > 0) {
                         emit dataChanged(index(0, 0),
                                 index(rowCount() - 1, columnCount() - 1),
@@ -918,7 +872,7 @@ QVariant BaseTrackTableModel::data(
             if (CortinaRegistry::instance().contains(trackId)) {
                 return QVariant::fromValue(QColor(0x33, 0x88, 0xff));
             }
-            if (m_showCortinaMarks && PerformanceRegistry::instance().contains(trackId)) {
+            if (m_showCortinaMarks && isPerformanceRow(index.row())) {
                 return QVariant::fromValue(QColor(0x44, 0xcc, 0x88));
             }
             if (duplicateTrackIds().contains(trackId)) {
@@ -1000,7 +954,7 @@ QVariant BaseTrackTableModel::data(
         QStringList marks;
         if (CortinaRegistry::instance().contains(trackId)) {
             marks << QStringLiteral("CORTINA");
-        } else if (m_showCortinaMarks && PerformanceRegistry::instance().contains(trackId)) {
+        } else if (m_showCortinaMarks && isPerformanceRow(index.row())) {
             marks << QStringLiteral("PERFORMANCE");
         } else if (duplicateTrackIds().contains(trackId)) {
             marks << QStringLiteral("DUPLICATE");

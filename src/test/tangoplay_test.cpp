@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include <QColor>
+#include <QPointer>
 #include <QSqlQuery>
 
 #include "control/controlobject.h"
@@ -26,6 +27,26 @@
 #include "mixer/playerinfo.h"
 #include "test/librarytest.h"
 #include "track/track.h"
+#include "widget/recoverytoast.h"
+
+TEST(RecoveryToastTest, RisesFromBottomAndDismissesWithoutInput) {
+    QWidget window;
+    window.resize(900, 600);
+    QPointer<RecoveryToast> toast = new RecoveryToast(&window, QStringLiteral("Recovered"), 100);
+    const int start = toast->y();
+    EXPECT_GE(start, window.height());
+    EXPECT_TRUE(toast->testAttribute(Qt::WA_TransparentForMouseEvents));
+    EXPECT_EQ(Qt::NoFocus, toast->focusPolicy());
+    auto* sequence = toast->findChild<QSequentialAnimationGroup*>();
+    ASSERT_TRUE(sequence);
+    sequence->setCurrentTime(280);
+    ASSERT_TRUE(toast);
+    EXPECT_LT(toast->y(), start);
+    EXPECT_GT(toast->y(), window.height() / 2);
+    sequence->setCurrentTime(sequence->duration());
+    QCoreApplication::sendPostedEvents(toast, QEvent::DeferredDelete);
+    EXPECT_FALSE(toast);
+}
 
 // Each play TangoQ logs to history is saved as it happened: its role, LIVE,
 // and its tanda. The history then shows it that way even after the marks or
@@ -66,7 +87,7 @@ class TangoPlayTest : public LibraryTest {
         for (const TrackPointer& pTrack : {m_pFirst, m_pSecond}) {
             if (pTrack) {
                 CortinaRegistry::instance().unmark(pTrack->getId());
-                PerformanceRegistry::instance().unmark(pTrack->getId());
+                PerformanceRegistry::instance().unmarkTrack(pTrack->getId());
             }
         }
     }
@@ -111,7 +132,13 @@ TEST_F(TangoPlayTest, DescribesTheRoleFromTheCurrentMarks) {
     EXPECT_EQ(TangoPlayRole::Cortina,
             tangoplay::describe(m_pFirst, 1, nullptr, false).role);
 
-    PerformanceRegistry::instance().mark(m_pSecond->getId());
+    const int queue = playlistDao().createPlaylist(QStringLiteral("Queue"));
+    ASSERT_TRUE(playlistDao().appendTrackToPlaylist(m_pFirst->getId(), queue));
+    ASSERT_TRUE(playlistDao().appendTrackToPlaylist(m_pSecond->getId(), queue));
+    PlaylistTableModel model(nullptr, trackCollectionManager(), "mixxx.db.model.queue", true);
+    model.selectPlaylist(queue);
+    model.select();
+    model.togglePerformanceRows({1});
     const TangoPlay play = tangoplay::describe(m_pSecond, 2, nullptr, true);
     EXPECT_EQ(TangoPlayRole::Performance, play.role);
     EXPECT_TRUE(play.live);
@@ -567,6 +594,11 @@ TEST_F(TangoPlayTest, ResumeUsesExactDuplicateAndOnlyRestoresLiveAfterCrash) {
     EXPECT_TRUE(played());
     const auto interrupted = restart();
     EXPECT_EQ(2, interrupted.row);
+    EXPECT_TRUE(resume.consumeReplay(model, 2, session));
+    EXPECT_FALSE(resume.consumeReplay(model, 2, session));
+    restart();
+    EXPECT_FALSE(resume.consumeReplay(model, 0, session));
+    EXPECT_FALSE(resume.consumeReplay(model, 2, session));
     model.moveTrack(model.index(2, 0), model.index(0, 0));
     EXPECT_EQ(0, restart().row);
     model.moveTrack(model.index(0, 0), QModelIndex());
@@ -574,15 +606,21 @@ TEST_F(TangoPlayTest, ResumeUsesExactDuplicateAndOnlyRestoresLiveAfterCrash) {
     resume.finish();
     const auto clean = restart();
     EXPECT_EQ(2, clean.row);
+    EXPECT_TRUE(resume.consumeReplay(model, 2, session));
     EXPECT_FALSE(clean.live);
     EXPECT_TRUE(played());
     EXPECT_FALSE(restart().live);
+    EXPECT_FALSE(resume.consumeReplay(model, 2, session + 1));
     resume.setLive(true);
     EXPECT_TRUE(restart().live);
+    logPlay(session, tangoplay::describe(m_pSecond, 2, nullptr, true));
+    EXPECT_FALSE(resume.consumeReplay(model, 2, session));
     resume.setLive(false);
     EXPECT_FALSE(restart().live);
+    EXPECT_FALSE(resume.consumeReplay(model, 2, session + 1));
     resume.waitFor(model, 1, false);
     EXPECT_EQ(1, restart().row);
+    EXPECT_FALSE(resume.consumeReplay(model, 1, session));
     SetlogFeature::markTangoSessionEnded(database(), session);
     EXPECT_EQ(-1, restart().row);
     EXPECT_FALSE(played());
@@ -590,15 +628,81 @@ TEST_F(TangoPlayTest, ResumeUsesExactDuplicateAndOnlyRestoresLiveAfterCrash) {
 
 TEST_F(TangoPlayTest, ResumeMarksSurviveReopeningAndCanBeRemoved) {
     auto& registry = PerformanceRegistry::instance();
-    registry.attachDatabase(database());
-    registry.mark(m_pFirst->getId());
+    const int queue = playlistDao().createPlaylist(QStringLiteral("Queue"));
+    ASSERT_TRUE(playlistDao().appendTrackToPlaylist(m_pFirst->getId(), queue));
+    ASSERT_TRUE(playlistDao().appendTrackToPlaylist(m_pFirst->getId(), queue));
+    PlaylistTableModel model(nullptr, trackCollectionManager(), "mixxx.db.model.queue", true);
+    model.selectPlaylist(queue);
+    model.select();
+    model.restoreQueuePauses();
+    registry.attachDatabase(database(), &model);
+    model.togglePauseAfterRow(0);
+    model.togglePerformanceRows({1});
     registry.detachDatabase();
-    registry.unmark(m_pFirst->getId());
-    registry.attachDatabase(database());
-    EXPECT_TRUE(registry.contains(m_pFirst->getId()));
-    registry.unmark(m_pFirst->getId());
-    registry.attachDatabase(database());
-    EXPECT_FALSE(registry.contains(m_pFirst->getId()));
+    registry.attachDatabase(database(), &model);
+    EXPECT_FALSE(model.isPerformanceRow(0));
+    EXPECT_TRUE(model.isPerformanceRow(1));
+    EXPECT_TRUE(model.isPauseAfterRow(1));
+    model.togglePerformanceRows({1});
+    registry.attachDatabase(database(), &model);
+    EXPECT_FALSE(model.isPerformanceRow(1));
+    EXPECT_TRUE(model.isPauseAfterRow(0));
+    EXPECT_FALSE(model.isPauseAfterRow(1));
+    model.togglePerformanceRows({1});
+    model.removeTrack(model.index(1, 0));
+    model.appendTrack(m_pFirst->getId());
+    EXPECT_FALSE(model.isPerformanceRow(1));
+    registry.attachDatabase(database(), &model);
+    EXPECT_FALSE(model.isPerformanceRow(1));
+    model.togglePerformanceRows({1});
+    registry.detachDatabase();
+    QueueResume resume(database());
+    resume.begin();
+    registry.attachDatabase(database(), &model);
+    EXPECT_FALSE(model.isPerformanceRow(1));
+    EXPECT_TRUE(model.isPauseAfterRow(0));
+    registry.detachDatabase();
+}
+
+TEST_F(TangoPlayTest, PerformancePausesFollowTheEntryUntilExpiry) {
+    const int session = newSession(QDateTime::currentDateTimeUtc());
+    logPlay(session, tangoplay::describe(m_pFirst, 1, nullptr, true));
+    const int queue = playlistDao().createPlaylist(QStringLiteral("Queue"));
+    for (const auto& track : {m_pFirst, m_pSecond, m_pFirst, m_pSecond}) {
+        ASSERT_TRUE(playlistDao().appendTrackToPlaylist(track->getId(), queue));
+    }
+    PlaylistTableModel model(nullptr, trackCollectionManager(), "mixxx.db.model.queue", true);
+    model.selectPlaylist(queue);
+    model.select();
+    model.setShowCortinaMarks(true);
+    QueueResume resume(database());
+    resume.begin();
+    resume.save(model, 0, session, true, false);
+    auto& registry = PerformanceRegistry::instance();
+    registry.attachDatabase(database(), &model);
+    model.togglePauseAfterRow(0);
+    model.togglePerformanceRows({2});
+    model.moveTrack(model.index(2, 0), QModelIndex());
+    EXPECT_TRUE(model.isPerformanceRow(3));
+    EXPECT_FALSE(model.isPauseAfterRow(1));
+    EXPECT_TRUE(model.isPauseAfterRow(2));
+    model.clearPauseAfterRow(2);
+    registry.detachDatabase();
+    resume.begin();
+    registry.attachDatabase(database(), &model);
+    EXPECT_TRUE(model.isPerformanceRow(3));
+    EXPECT_FALSE(model.isPauseAfterRow(2));
+    EXPECT_TRUE(model.isPauseAfterRow(3));
+    registry.detachDatabase();
+    EXPECT_TRUE(QSqlQuery(database())
+                    .exec(QStringLiteral("UPDATE PlaylistTracks SET "
+                                         "pl_datetime_added=datetime('now','-"
+                                         "61 minutes')")));
+    resume.begin();
+    registry.attachDatabase(database(), &model);
+    EXPECT_FALSE(model.isPerformanceRow(3));
+    EXPECT_FALSE(model.isPauseAfterRow(3));
+    EXPECT_TRUE(model.isPauseAfterRow(0));
     registry.detachDatabase();
 }
 
@@ -640,6 +744,7 @@ TEST_F(TangoPlayTest, ResumeAfterRemovingEntryUsesNearestCopyThenFallsBackSafely
     model.removeTrack(model.index(2, 0));
     ASSERT_EQ(3, model.rowCount());
     EXPECT_EQ(2, restart().row);
+    EXPECT_FALSE(resume.consumeReplay(model, 2, session));
     model.removeTrack(model.index(2, 0));
     model.removeTrack(model.index(0, 0));
     EXPECT_EQ(-1, restart().row);

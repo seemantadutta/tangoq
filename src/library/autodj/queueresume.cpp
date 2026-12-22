@@ -10,6 +10,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSqlQuery>
+#include <utility>
 
 #include "library/playlisttablemodel.h"
 #include "library/trackset/setlogfeature.h"
@@ -28,6 +29,7 @@ void writePoint(const SettingsDAO& settings, const QJsonObject& point) {
 } // namespace
 
 void QueueResume::begin() {
+    m_replayEntry = -1;
     const bool crashed = m_settings.getValue(kRunning) == QStringLiteral("1");
     m_settings.setValue(kRunning, 1);
     const auto saved = QJsonDocument::fromJson(m_settings.getValue(kPoint).toUtf8()).object();
@@ -38,6 +40,9 @@ void QueueResume::begin() {
     if (key.isEmpty() || saved.value(QStringLiteral("session")).toString() != key) {
         clear();
         QSqlQuery query(m_settings.database());
+        if (!query.exec(QStringLiteral("DELETE FROM tangoq_performance"))) {
+            qWarning() << "Could not clear previous session performances";
+        }
         if (!query.exec(QStringLiteral("UPDATE library SET played=0 WHERE played>0"))) {
             qWarning() << "Could not clear played flags";
         }
@@ -78,7 +83,26 @@ QueueResume::Point QueueResume::resolve(const PlaylistTableModel& model) {
         clear();
         return {};
     }
+    if (!saved.value(QStringLiteral("waiting")).toBool() && model.stableRowId(row) == entry) {
+        m_replayEntry = entry;
+    }
     return {row, m_restoreLive};
+}
+
+bool QueueResume::consumeReplay(const PlaylistTableModel& model, int row, int session) {
+    const int entry = std::exchange(m_replayEntry, -1);
+    if (entry < 0 || session != m_session || model.stableRowId(row) != entry) {
+        return false;
+    }
+    // History may have changed since the deck was restored. Only continue
+    // a play if it still occupies the last row of the same session.
+    QSqlQuery last(m_settings.database());
+    last.prepare(QStringLiteral(
+            "SELECT track_id FROM PlaylistTracks "
+            "WHERE playlist_id=? ORDER BY position DESC LIMIT 1"));
+    last.addBindValue(session);
+    return last.exec() && last.next() &&
+            TrackId(last.value(0)) == model.getTrackId(model.index(row, 0));
 }
 
 void QueueResume::finish() const {
@@ -86,6 +110,7 @@ void QueueResume::finish() const {
 }
 
 void QueueResume::clear() {
+    m_replayEntry = -1;
     m_session = -1;
     m_settings.setValue(kPoint, QStringLiteral("{}"));
 }
