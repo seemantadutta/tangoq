@@ -610,6 +610,23 @@ void BaseTrackTableModel::enablePlaylistMarks() {
     observeDuplicateTrackIds();
 }
 
+void BaseTrackTableModel::enableLibraryCortinaMarks() {
+    if (m_showLibraryCortinaMarks) {
+        return;
+    }
+    m_showLibraryCortinaMarks = true;
+    connect(&CortinaRegistry::instance(),
+            &CortinaRegistry::cortinaMarksChanged,
+            this,
+            [this]() {
+                if (rowCount() > 0) {
+                    emit dataChanged(index(0, 0),
+                            index(rowCount() - 1, columnCount() - 1),
+                            {Qt::ForegroundRole, Qt::DisplayRole});
+                }
+            });
+}
+
 void BaseTrackTableModel::observeDuplicateTrackIds() {
     // Both edits and changing a track's cortina status can change the set.
     connect(this,
@@ -845,7 +862,7 @@ QVariant BaseTrackTableModel::data(
         // Order is deliberate - the red of the playing row (TandaQueueModel) wins
         // over both, and blue wins over amber, so a repeated cortina still reads as a
         // cortina rather than as a mistake.
-        if (m_showCortinaMarks || m_showPlaylistMarks) {
+        if (m_showCortinaMarks || m_showPlaylistMarks || m_showLibraryCortinaMarks) {
             const TrackId trackId(rawSiblingValue(
                     index, ColumnCache::COLUMN_LIBRARYTABLE_ID));
             if (CortinaRegistry::instance().contains(trackId)) {
@@ -854,7 +871,7 @@ QVariant BaseTrackTableModel::data(
             if (m_showCortinaMarks && isPerformanceRow(index.row())) {
                 return QVariant::fromValue(QColor(0x44, 0xcc, 0x88));
             }
-            if (duplicateTrackIds().contains(trackId)) {
+            if (!m_showLibraryCortinaMarks && duplicateTrackIds().contains(trackId)) {
                 return QVariant::fromValue(QColor(0xff, 0xaa, 0x33));
             }
         }
@@ -924,9 +941,11 @@ QVariant BaseTrackTableModel::data(
         }
     }
 
-    // Both lists flag duplicate tracks. Only the queue uses performance
-    // marks, start times, pauses and custom display names.
-    if (role == Qt::DisplayRole && (m_showPlaylistMarks || m_showCortinaMarks) &&
+    // The queue and playlists flag duplicate tracks. Only the queue uses
+    // performance marks, start times, pauses and custom display names. The
+    // library and crates show cortinas only.
+    if (role == Qt::DisplayRole &&
+            (m_showPlaylistMarks || m_showCortinaMarks || m_showLibraryCortinaMarks) &&
             mapColumn(index.column()) == ColumnCache::COLUMN_LIBRARYTABLE_TITLE) {
         const TrackId trackId(rawSiblingValue(
                 index, ColumnCache::COLUMN_LIBRARYTABLE_ID));
@@ -935,7 +954,7 @@ QVariant BaseTrackTableModel::data(
             marks << QStringLiteral("CORTINA");
         } else if (m_showCortinaMarks && isPerformanceRow(index.row())) {
             marks << QStringLiteral("PERFORMANCE");
-        } else if (duplicateTrackIds().contains(trackId)) {
+        } else if (!m_showLibraryCortinaMarks && duplicateTrackIds().contains(trackId)) {
             marks << QStringLiteral("DUPLICATE");
         }
         QString title;

@@ -249,6 +249,9 @@ class WTrackMenu : public QMenu {
     /// A playlist shown with its tandas. Tracks can be set as cortinas there,
     /// but not as performances: those come on the day (decided 2026-12-05).
     bool isPlaylistTandaList() const;
+    bool isLibraryCortinaList() const;
+    /// True if there is a selection and all its tracks are cortinas.
+    bool selectionIsAllCortinas() const;
     bool selectionContainsPlayingTrack() const;
     // Group of the preview deck currently holding the selected track, empty if
     // none is. "Set start here" needs a playhead, and an unloaded track has none.

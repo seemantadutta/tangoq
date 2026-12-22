@@ -13,6 +13,7 @@
 #include <QTimeEdit>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <algorithm>
 
 #include "analyzer/analyzerscheduledtrack.h"
 #include "analyzer/analyzersilence.h"
@@ -1145,7 +1146,8 @@ void WTrackMenu::updateMenus() {
         const bool containsPlayingTrack = selectionContainsPlayingTrack();
         m_pAutoDJTopAct->setVisible(!tangoMode);
         m_pAutoDJReplaceAct->setVisible(!tangoMode);
-        m_pAutoDJCortinaAct->setEnabled(!containsPlayingTrack);
+        // Tracks that are cortinas already are added as cortinas anyway.
+        m_pAutoDJCortinaAct->setEnabled(!containsPlayingTrack && !selectionIsAllCortinas());
         m_pAutoDJCortinaAct->setText(m_trackIndexList.size() > 1
                         ? tr("Add to TangoQ as Cortinas")
                         : tr("Add to TangoQ as Cortina"));
@@ -1153,29 +1155,24 @@ void WTrackMenu::updateMenus() {
 
     // The in-place cortina toggle is independent of Feature::AutoDJ so it can
     // appear in the Auto DJ queue list (whose model has no AddToAutoDJ capability).
-    // Scope it to that list and to Tango mode. The label flips so the action reads
+    // Scope it to that list, playlists, the library and crates, and to Tango
+    // mode. The mark belongs to the track, so all lists change. The label flips so the action reads
     // as "Set as Cortina" for normal tracks and "Set as Track" for cortinas.
     {
         const bool tangoMode = ControlObject::get(ConfigKey(
                                        QStringLiteral("[AutoDJ]"),
                                        QStringLiteral("keep_queue"))) > 0.0;
         const bool containsPlayingTrack = selectionContainsPlayingTrack();
-        const bool show = tangoMode && (isCortinaList() || isPlaylistTandaList()) &&
+        const bool show = tangoMode &&
+                (isCortinaList() || isPlaylistTandaList() || isLibraryCortinaList()) &&
                 m_cortinaToggleAllowed &&
                 !containsPlayingTrack;
         m_pCortinaToggleAct->setVisible(show);
         if (show) {
             const TrackIdList trackIds = getTrackIds();
-            bool allCortina = !trackIds.isEmpty();
-            for (const auto& trackId : trackIds) {
-                if (!CortinaRegistry::instance().contains(trackId)) {
-                    allCortina = false;
-                    break;
-                }
-            }
             // Plural for a selection of several tracks.
             const bool several = trackIds.size() > 1;
-            if (allCortina) {
+            if (selectionIsAllCortinas()) {
                 m_pCortinaToggleAct->setText(several ? tr("Set as Tracks") : tr("Set as Track"));
             } else {
                 m_pCortinaToggleAct->setText(
@@ -3461,6 +3458,19 @@ bool WTrackMenu::isCortinaList() const {
 bool WTrackMenu::isPlaylistTandaList() const {
     const auto* pTandaModel = dynamic_cast<const TandaQueueModel*>(m_pTrackModel);
     return pTandaModel && pTandaModel->isPlaylistMode() && !pTandaModel->isReadOnly();
+}
+
+bool WTrackMenu::isLibraryCortinaList() const {
+    const auto* pTableModel = baseTableModel(m_pTrackModel);
+    return pTableModel && pTableModel->showsLibraryCortinaMarks();
+}
+
+bool WTrackMenu::selectionIsAllCortinas() const {
+    const TrackIdList trackIds = getTrackIds();
+    return !trackIds.isEmpty() &&
+            std::all_of(trackIds.cbegin(), trackIds.cend(), [](TrackId trackId) {
+                return CortinaRegistry::instance().contains(trackId);
+            });
 }
 
 void WTrackMenu::slotStartAtBeginning() {
