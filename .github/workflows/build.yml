@@ -40,8 +40,8 @@ permissions:
   contents: read #  to fetch code (actions/checkout)
 
 jobs:
-  # Select runners before matrix expansion so ordinary builds never reserve
-  # Intel Macs or Ubuntu packaging runners. A main push also sets publish.
+  # A main push also sets publish. Only release tags add the Intel DMG
+  # and Ubuntu package. The ARM DMG is cross-compiled on an Intel Mac.
   platforms:
     runs-on: ubuntu-latest
     outputs:
@@ -190,18 +190,6 @@ jobs:
         env:
           BUILDENV_BASEPATH: ${{ matrix.buildenv_basepath }}
 
-      - name: "[macOS ARM] Cache Qt host tool archives"
-        if: matrix.os == 'macos-15'
-        uses: actions/cache@v5
-        with:
-          path: ${{ runner.temp }}/qt-archives
-          key: macos-qt-host-${{ hashFiles('tools/macos_qt_host.sh') }}
-
-      - name: "[macOS ARM] Set up native Qt host tools"
-        id: qt_host
-        if: matrix.os == 'macos-15'
-        run: tools/macos_qt_host.sh
-
       - name: "[Windows] Set up build environment"
         if: matrix.buildenv_script != null && runner.os == 'Windows'
         # With the cmd shell the ERRORLEVEL is checked
@@ -236,7 +224,6 @@ jobs:
         run: >-
           cmake ${{ matrix.cmake_args }} ${{ env.CMAKE_ARGS_EXTRA }}
           ${{ steps.macos_ccache.outputs.cmake_args }}
-          ${{ steps.qt_host.outputs.cmake_args }}
           -DCMAKE_BUILD_TYPE=RelWithDebInfo
           -DCMAKE_PREFIX_PATH="${{ env.CMAKE_PREFIX_PATH }}"
           -DWARNINGS_FATAL=ON
@@ -298,21 +285,24 @@ jobs:
           ${{ matrix.compiler_cache }} --cleanup
 
       - name: "[macOS ARM] Verify the test executable architecture"
-        if: matrix.os == 'macos-15'
+        if: matrix.crosscompile == true
         run: lipo build/mixxx-test -verify_arch arm64
 
+      # The Intel runner cannot execute ARM tests or benchmarks.
       - name: "Test"
+        if: matrix.crosscompile != true
         run: ctest --no-tests=error --timeout 45 ${{ matrix.ctest_args }}
         working-directory: build
         env:
           # Render analyzer waveform tests to an offscreen buffer
           QT_QPA_PLATFORM: ${{ matrix.qt_qpa_platform }}
           GTEST_COLOR: 1
-          # Only ARM PR builds opt into parallel tests. Windows and releases stay serial.
-          CTEST_PARALLEL_LEVEL: ${{ (!inputs.publish && matrix.ctest_parallel_level_pr) || 1 }}
+          # Windows and tagged release tests stay serial.
+          CTEST_PARALLEL_LEVEL: 1
           CTEST_OUTPUT_ON_FAILURE: 1
 
       - name: Benchmark
+        if: matrix.crosscompile != true
         run: cmake --build . --target mixxx-benchmark --config RelWithDebInfo
         working-directory: build
         env:
@@ -499,7 +489,7 @@ jobs:
   # TangoQ fork: the Flatpak jobs are deliberately removed, not broken.
   #
   # This fork ships a Windows .msi and a macOS .dmg (see INSTALL.md), and the
-  # The Ubuntu release job already produces a .deb, so Flatpak reached no user who
+  # Ubuntu release job already produces a .deb, so Flatpak reached no user who
   # could not already install. It failed on every run, and a permanently red
   # job is worse than a missing one: it hid a real Windows build failure for
   # hours, because a red run had stopped meaning anything.
