@@ -40,114 +40,35 @@ permissions:
   contents: read #  to fetch code (actions/checkout)
 
 jobs:
+  # Select runners before matrix expansion so ordinary builds never reserve
+  # Intel Macs or Ubuntu packaging runners. A main push also sets publish.
+  platforms:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: .github/build-platforms.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Select application builds
+        id: select
+        env:
+          TAGGED_RELEASE: ${{ inputs.publish && startsWith(inputs.ref, 'refs/tags/') }}
+        run: |
+          matrix=$(jq -ce --argjson tagged "$TAGGED_RELEASE" '
+            {include: map(select($tagged or (.optional != true)) |
+                          .cmake_args |= join(" "))}
+          ' .github/build-platforms.json)
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: platforms
+    continue-on-error: ${{ matrix.optional == true }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - name: Ubuntu 22.04
-            os: ubuntu-22.04
-            cmake_args: >-
-              -DQT6=ON
-              -DQML=ON
-              -DBULK=ON
-              -DFFMPEG=ON
-              -DLOCALECOMPARE=ON
-              -DMAD=ON
-              -DMODPLUG=ON
-              -DWAVPACK=ON
-              -DINSTALL_USER_UDEV_RULES=OFF
-            ctest_args: []
-            # TangoQ: PR builds run the tests in parallel; release builds keep
-            # running them one at a time.
-            ctest_parallel_level_pr: 4
-            compiler_cache: ccache
-            compiler_cache_path: /home/runner/.cache/ccache
-            compiler_cache_id: qt6
-            cpack_generator: DEB
-            buildenv_basepath: /home/runner/buildenv
-            buildenv_script: tools/debian_buildenv.sh
-            artifacts_name: Ubuntu 22.04 Qt6 DEB
-            artifacts_path: build/*.deb
-            artifacts_slug: ubuntu-jammy
-            qt_qpa_platform: offscreen
-          - name: macOS 15 x64
-            os: macos-15-intel
-            cmake_args: >-
-              -DBULK=ON
-              -DCOREAUDIO=ON
-              -DHSS1394=ON
-              -DMACOS_BUNDLE=ON
-              -DMODPLUG=ON
-              -DQT6=ON
-              -DWAVPACK=ON
-              -DVCPKG_TARGET_TRIPLET=x64-osx-min1100-release
-            # TODO: Fix this broken test on macOS
-            ctest_args: --exclude-regex DirectoryDAOTest.relocateDirectory
-            # TangoQ: PR builds run the tests in parallel; release builds keep
-            # running them one at a time.
-            ctest_parallel_level_pr: 4
-            cpack_generator: DragNDrop
-            compiler_cache: ccache
-            compiler_cache_path: /Users/runner/Library/Caches/ccache
-            compiler_cache_id: x64
-            buildenv_basepath: /Users/runner/buildenv
-            buildenv_script: tools/macos_release_buildenv.sh
-            artifacts_name: macOS Intel DMG
-            artifacts_path: build/*.dmg
-            artifacts_slug: macos-macosintel
-            qt_qpa_platform: offscreen
-          - name: macOS 15 arm64
-            os: macos-15-intel
-            cmake_args: >-
-              -DBULK=ON
-              -DCOREAUDIO=ON
-              -DHSS1394=ON
-              -DMACOS_BUNDLE=ON
-              -DMODPLUG=ON
-              -DQT6=ON
-              -DWAVPACK=ON
-              -DVCPKG_TARGET_TRIPLET=arm64-osx-min1100-release
-            # TODO: Fix this broken test on macOS
-            crosscompile: true
-            cpack_generator: DragNDrop
-            compiler_cache: ccache
-            compiler_cache_path: /Users/runner/Library/Caches/ccache
-            compiler_cache_id: arm64
-            buildenv_basepath: /Users/runner/buildenv
-            buildenv_script: tools/macos_arm64-cross-release_buildenv.sh
-            artifacts_name: macOS ARM DMG
-            artifacts_path: build/*.dmg
-            artifacts_slug: macos-macosarm
-            qt_qpa_platform: offscreen
-          - name: Windows 2022 (MSVC)
-            os: windows-2022
-            # TODO: Re-enable FFmpeg after licensing issues have been clarified
-            # Attention: If you change the cmake_args for the Windows CI build,
-            #            also adjust the for the local Windows build setup in
-            #            ./tools/windows_buildenv.bat
-            cmake_args: >-
-              -DBULK=ON
-              -DFFMPEG=OFF
-              -DHSS1394=ON
-              -DLOCALECOMPARE=ON
-              -DMAD=ON
-              -DMEDIAFOUNDATION=ON
-              -DMODPLUG=ON
-              -DQT6=ON
-              -DWAVPACK=ON
-              -DVCPKG_TARGET_TRIPLET=x64-windows-release
-            cc: cl
-            cxx: cl
-            # TODO: Fix these broken tests on Windows
-            ctest_args: --exclude-regex '^AutoDJProcessorTest.*$'
-            cpack_generator: WIX
-            buildenv_basepath: C:\buildenv
-            buildenv_script: tools/windows_buildenv.bat
-            artifacts_name: Windows Installer
-            artifacts_path: build/*.msi
-            artifacts_slug: windows-win64
-            qt_qpa_platform: windows
+      matrix: ${{ fromJSON(needs.platforms.outputs.matrix) }}
 
     env:
       # macOS codesigning
@@ -269,6 +190,18 @@ jobs:
         env:
           BUILDENV_BASEPATH: ${{ matrix.buildenv_basepath }}
 
+      - name: "[macOS ARM] Cache Qt host tool archives"
+        if: matrix.os == 'macos-15'
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/qt-archives
+          key: macos-qt-host-${{ hashFiles('tools/macos_qt_host.sh') }}
+
+      - name: "[macOS ARM] Set up native Qt host tools"
+        id: qt_host
+        if: matrix.os == 'macos-15'
+        run: tools/macos_qt_host.sh
+
       - name: "[Windows] Set up build environment"
         if: matrix.buildenv_script != null && runner.os == 'Windows'
         # With the cmd shell the ERRORLEVEL is checked
@@ -303,6 +236,7 @@ jobs:
         run: >-
           cmake ${{ matrix.cmake_args }} ${{ env.CMAKE_ARGS_EXTRA }}
           ${{ steps.macos_ccache.outputs.cmake_args }}
+          ${{ steps.qt_host.outputs.cmake_args }}
           -DCMAKE_BUILD_TYPE=RelWithDebInfo
           -DCMAKE_PREFIX_PATH="${{ env.CMAKE_PREFIX_PATH }}"
           -DWARNINGS_FATAL=ON
@@ -349,7 +283,7 @@ jobs:
         uses: ammaraskar/msvc-problem-matcher@0.3.0
 
       - name: "Build"
-        run: cmake --build . --config RelWithDebInfo
+        run: cmake --build . --config RelWithDebInfo ${{ matrix.build_args }}
         working-directory: build
         env:
           CC: ${{ matrix.cc }}
@@ -363,22 +297,22 @@ jobs:
           ${{ matrix.compiler_cache }} --show-stats
           ${{ matrix.compiler_cache }} --cleanup
 
+      - name: "[macOS ARM] Verify the test executable architecture"
+        if: matrix.os == 'macos-15'
+        run: lipo build/mixxx-test -verify_arch arm64
+
       - name: "Test"
-        if: matrix.crosscompile != true
-        run: ctest --timeout 45 ${{ matrix.ctest_args }}
+        run: ctest --no-tests=error --timeout 45 ${{ matrix.ctest_args }}
         working-directory: build
         env:
           # Render analyzer waveform tests to an offscreen buffer
           QT_QPA_PLATFORM: ${{ matrix.qt_qpa_platform }}
           GTEST_COLOR: 1
-          # Windows tests fail randomly if run in parallel. TangoQ: PR builds
-          # (inputs.publish false) run Ubuntu and macOS x64 in parallel to
-          # shorten the wait; release builds stay at 1.
+          # Only ARM PR builds opt into parallel tests. Windows and releases stay serial.
           CTEST_PARALLEL_LEVEL: ${{ (!inputs.publish && matrix.ctest_parallel_level_pr) || 1 }}
           CTEST_OUTPUT_ON_FAILURE: 1
 
       - name: Benchmark
-        if: matrix.crosscompile != true
         run: cmake --build . --target mixxx-benchmark --config RelWithDebInfo
         working-directory: build
         env:
@@ -565,7 +499,7 @@ jobs:
   # TangoQ fork: the Flatpak jobs are deliberately removed, not broken.
   #
   # This fork ships a Windows .msi and a macOS .dmg (see INSTALL.md), and the
-  # Ubuntu job above already produces a .deb, so Flatpak reached no user who
+  # The Ubuntu release job already produces a .deb, so Flatpak reached no user who
   # could not already install. It failed on every run, and a permanently red
   # job is worse than a missing one: it hid a real Windows build failure for
   # hours, because a red run had stopped meaning anything.

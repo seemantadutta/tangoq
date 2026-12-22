@@ -16,6 +16,11 @@ on:
       - "![0-9].[0-9]"
   workflow_dispatch:
 
+# Supersede only older runs for the same PR. Give other events unique groups.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read #  to fetch code (actions/checkout)
   checks: write #  to create new checks (coverallsapp/github-action)
