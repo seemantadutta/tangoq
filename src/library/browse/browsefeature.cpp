@@ -5,6 +5,7 @@
 #include <QFileInfo>
 #include <QIcon>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QStandardPaths>
 #include <QStringList>
@@ -16,6 +17,7 @@
 #include "library/trackcollectionmanager.h"
 #include "library/treeitem.h"
 #include "moc_browsefeature.cpp"
+#include "util/desktophelper.h"
 #include "widget/wlibrary.h"
 #include "widget/wlibrarysidebar.h"
 #include "widget/wlibrarytextbrowser.h"
@@ -94,6 +96,19 @@ BrowseFeature::BrowseFeature(
             &QAction::triggered,
             this,
             &BrowseFeature::slotRefreshDirectoryTree);
+
+    // Named after the file manager the DJ knows.
+#if defined(Q_OS_MACOS)
+    m_pOpenFolderAction = new QAction(tr("Open in Finder"), this);
+#elif defined(Q_OS_WIN)
+    m_pOpenFolderAction = new QAction(tr("Open in Explorer"), this);
+#else
+    m_pOpenFolderAction = new QAction(tr("Open in File Manager"), this);
+#endif
+    connect(m_pOpenFolderAction,
+            &QAction::triggered,
+            this,
+            &BrowseFeature::slotOpenFolder);
 
     m_proxyModel.setFilterCaseSensitivity(Qt::CaseInsensitive);
     m_proxyModel.setSortCaseSensitivity(Qt::CaseInsensitive);
@@ -264,6 +279,20 @@ void BrowseFeature::slotRefreshDirectoryTree() {
     onLazyChildExpandation(m_lastRightClickedIndex);
 }
 
+void BrowseFeature::slotOpenFolder() {
+    const QString path = getLastRightClickedPath();
+    if (path.isEmpty()) {
+        return;
+    }
+    if (!mixxx::DesktopHelper::openFolder(path)) {
+        QMessageBox::warning(m_pSidebarWidget,
+                tr("Folder Not Opened"),
+                tr("TangoQ could not open this folder. It may have been moved "
+                   "or deleted, or its disk may not be connected.\n\n%1")
+                        .arg(QDir::toNativeSeparators(path)));
+    }
+}
+
 TreeItemModel* BrowseFeature::sidebarModel() const {
     return m_pSidebarModel;
 }
@@ -376,6 +405,8 @@ void BrowseFeature::onRightClickChild(const QPoint& globalPos, const QModelIndex
     // disable this action.
     menu.addAction(m_pAddtoLibraryAction);
     menu.addAction(m_pRefreshDirTreeAction);
+    menu.addSeparator();
+    menu.addAction(m_pOpenFolderAction);
     menu.exec(globalPos);
 }
 
