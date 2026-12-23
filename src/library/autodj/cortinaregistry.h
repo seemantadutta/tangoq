@@ -30,6 +30,9 @@ class CortinaRegistry : public QObject {
     bool contains(TrackId trackId) const {
         return m_trackIds.contains(trackId);
     }
+    const QSet<TrackId>& trackIds() const {
+        return m_trackIds;
+    }
 
     void mark(TrackId trackId);
     void unmark(TrackId trackId);

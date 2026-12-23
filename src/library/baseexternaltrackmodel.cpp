@@ -40,6 +40,7 @@ BaseExternalTrackModel::BaseExternalTrackModel(QObject* parent,
     columns[1] = LIBRARYTABLE_PREVIEW;
     setTable(viewTable, columns[0], columns, trackSource);
     setDefaultSort(fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_ARTIST), Qt::AscendingOrder);
+    enableExternalCortinaMarks();
 }
 
 BaseExternalTrackModel::~BaseExternalTrackModel() {

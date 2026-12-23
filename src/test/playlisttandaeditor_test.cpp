@@ -922,7 +922,10 @@ class LibraryCortinaTest : public PlaylistTandaEditorTest {
     }
 
     static void expectMarked(const BaseSqlTableModel& model, TrackId trackId) {
-        const QModelIndex title = titleOf(model, trackId);
+        expectMarkedRow(titleOf(model, trackId));
+    }
+
+    static void expectMarkedRow(const QModelIndex& title) {
         EXPECT_EQ(QColor(0x33, 0x88, 0xff),
                 title.data(Qt::ForegroundRole).value<QColor>());
         const QString plain = title.data(Qt::EditRole).toString();
@@ -932,7 +935,10 @@ class LibraryCortinaTest : public PlaylistTandaEditorTest {
     }
 
     static void expectPlain(const BaseSqlTableModel& model, TrackId trackId) {
-        const QModelIndex title = titleOf(model, trackId);
+        expectPlainRow(titleOf(model, trackId));
+    }
+
+    static void expectPlainRow(const QModelIndex& title) {
         EXPECT_NE(QColor(0x33, 0x88, 0xff),
                 title.data(Qt::ForegroundRole).value<QColor>());
         EXPECT_EQ(title.data(Qt::EditRole).toString(), title.data().toString());
@@ -1124,6 +1130,12 @@ class ExternalListTest : public LibraryCortinaTest {
         return {};
     }
 
+    static QModelIndex titleIn(const BaseSqlTableModel& list, int iTunesId) {
+        const int column = list.fieldIndex(LIBRARYTABLE_TITLE);
+        EXPECT_GE(column, 0);
+        return indexOf(list, iTunesId).siblingAtColumn(column);
+    }
+
     static constexpr int kNew = 901;
     static constexpr int kMissing = 902;
     static constexpr int kKnown = 903;
@@ -1198,6 +1210,46 @@ TEST_F(ExternalListTest, OpeningTheMenuDoesNotAddTracks) {
         EXPECT_TRUE(pAdd->isEnabled());
     }
     EXPECT_EQ(before, tracksInLibrary());
+}
+
+TEST_F(ExternalListTest, ShowsWhichTracksAreCortinas) {
+    CortinaRegistry::instance().mark(m_a);
+    // This number belongs to another track in iTunes.
+    CortinaRegistry::instance().mark(TrackId(QVariant(kNew)));
+    const int before = tracksInLibrary();
+    const auto pLists = lists();
+    for (const BaseSqlTableModel* pList : pLists) {
+        expectMarkedRow(titleIn(*pList, kKnown));
+        expectPlainRow(titleIn(*pList, kNew));
+        expectPlainRow(titleIn(*pList, kMissing));
+        EXPECT_FALSE(pList->showsLibraryCortinaMarks())
+                << "the menu to set cortinas is for the library";
+    }
+
+    // A change shows at once, without loading the list again.
+    for (BaseSqlTableModel* pList : pLists) {
+        QSignalSpy changed(pList, &QAbstractItemModel::dataChanged);
+        CortinaRegistry::instance().unmark(m_a);
+        EXPECT_GE(changed.count(), 1);
+        expectPlainRow(titleIn(*pList, kKnown));
+        CortinaRegistry::instance().mark(m_a);
+        expectMarkedRow(titleIn(*pList, kKnown));
+    }
+    EXPECT_EQ(before, tracksInLibrary());
+    CortinaRegistry::instance().unmark(TrackId(QVariant(kNew)));
+}
+
+TEST_F(ExternalListTest, ATrackAddedAsACortinaShowsAsOne) {
+    const auto pLists = lists();
+    expectPlainRow(titleIn(*m_pPlaylist, kNew));
+    const TrackId trackId = m_pPlaylist->getTrackId(indexOf(*m_pPlaylist, kNew));
+    ASSERT_TRUE(trackId.isValid());
+    CortinaRegistry::instance().mark(trackId);
+    for (const BaseSqlTableModel* pList : pLists) {
+        expectMarkedRow(titleIn(*pList, kNew));
+        expectPlainRow(titleIn(*pList, kKnown));
+    }
+    CortinaRegistry::instance().unmark(trackId);
 }
 
 TEST_F(ExternalListTest, LookingAtAFileInTheComputerViewDoesNotAddIt) {
