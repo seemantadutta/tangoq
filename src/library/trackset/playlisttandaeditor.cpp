@@ -119,6 +119,7 @@ bool PlaylistTandaEditor::insertTracks(
         return false;
     }
     const QList<TrackId> trackIds(tracks.cbegin(), tracks.cend());
+    m_pState->expectInsertionAt(oneBasedPosition);
     const int added = m_playlistDao.insertTracksIntoPlaylist(
             trackIds, m_playlistId, oneBasedPosition);
     m_pState->reconcileQueue(m_playlistDao.getTrackIdsInPlaylistOrder(m_playlistId));

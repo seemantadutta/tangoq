@@ -14,6 +14,7 @@
 #include <QSqlQuery>
 #include <QtDebug>
 #include <algorithm>
+#include <utility>
 
 #include "library/dao/settingsdao.h"
 #include "moc_tandaqueuestate.cpp"
@@ -273,7 +274,54 @@ void TandaQueueState::showSpans(const QVector<TrackId>& list, QVector<TandaSpan>
     emit spansChanged();
 }
 
+void TandaQueueState::expectInsertionAt(int oneBasedPosition) {
+    m_expectedInsertion = oneBasedPosition;
+}
+
+int TandaQueueState::insertionStart(
+        const QVector<TrackId>& queue, int expectedPosition) const {
+    const int oldSize = static_cast<int>(m_queueSnapshot.size());
+    const int added = static_cast<int>(queue.size()) - oldSize;
+    if (added <= 0) {
+        return -1;
+    }
+    const auto fits = [&](int start) {
+        return std::equal(m_queueSnapshot.cbegin(),
+                       m_queueSnapshot.cbegin() + start,
+                       queue.cbegin()) &&
+                std::equal(m_queueSnapshot.cbegin() + start,
+                        m_queueSnapshot.cend(),
+                        queue.cbegin() + start + added);
+    };
+    const int expected = expectedPosition - 1;
+    if (expected >= 0 && expected <= oldSize && fits(expected)) {
+        return expected;
+    }
+    // The last place where the tracks can have been added.
+    int last = 0;
+    while (last < oldSize && m_queueSnapshot.at(last) == queue.at(last)) {
+        ++last;
+    }
+    if (!fits(last)) {
+        return -1;
+    }
+    // Next to the same tracks, an earlier place gives the same list. Take the
+    // nearest one that is not inside a tanda.
+    for (int start = last;; --start) {
+        if (std::none_of(m_spans.cbegin(), m_spans.cend(), [start](const TandaSpan& span) {
+                return span.anchorPosition - 1 < start &&
+                        start < span.anchorPosition - 1 + span.members.size();
+            })) {
+            return start;
+        }
+        if (start == 0 || m_queueSnapshot.at(start - 1) != queue.at(start - 1 + added)) {
+            return last;
+        }
+    }
+}
+
 void TandaQueueState::reconcileQueue(const QVector<TrackId>& queue) {
+    const int expectedInsertion = std::exchange(m_expectedInsertion, 0);
     if (queue == m_queueSnapshot) {
         m_preserveUnchangedSpansOnNextReconcile = false;
         return;
@@ -297,9 +345,11 @@ void TandaQueueState::reconcileQueue(const QVector<TrackId>& queue) {
         return;
     }
 
+    const int insertedAt = insertionStart(queue, expectedInsertion);
     // The common queue operation is an append. It cannot alter membership of
     // an existing span and must not accidentally reclassify anything.
-    if (queue.size() >= m_queueSnapshot.size() &&
+    if ((insertedAt < 0 || insertedAt == m_queueSnapshot.size()) &&
+            queue.size() >= m_queueSnapshot.size() &&
             std::equal(m_queueSnapshot.cbegin(),
                     m_queueSnapshot.cend(),
                     queue.cbegin())) {
@@ -318,6 +368,10 @@ void TandaQueueState::reconcileQueue(const QVector<TrackId>& queue) {
             m_queueSnapshot.at(m_queueSnapshot.size() - 1 - suffix) ==
                     queue.at(queue.size() - 1 - suffix)) {
         ++suffix;
+    }
+    if (insertedAt >= 0) {
+        prefix = insertedAt;
+        suffix = m_queueSnapshot.size() - insertedAt;
     }
     const int oldChangeStart = prefix;
     const int oldChangeEnd = m_queueSnapshot.size() - suffix;
@@ -553,6 +607,7 @@ int TandaQueueState::dissolveForRemoval(
 }
 
 int TandaQueueState::dissolveForInsertion(int oneBasedPosition) {
+    expectInsertionAt(oneBasedPosition);
     return dissolveIf([oneBasedPosition](const TandaSpan& span) {
         return span.anchorPosition < oneBasedPosition &&
                 oneBasedPosition < span.anchorPosition + span.members.size();

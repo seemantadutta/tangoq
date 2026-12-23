@@ -1353,6 +1353,11 @@ class DropTest : public PlaylistTandaEditorTest {
         QApplication::sendEvent(m_pView->viewport(), &event);
     }
 
+    void setTrack(QMimeData* pMimeData, TrackId trackId) {
+        pMimeData->setUrls({QUrl::fromLocalFile(
+                internalCollection()->getTrackDAO().getTrackLocation(trackId))});
+    }
+
     // Moves the tanda as a drop at this point does.
     QVector<TrackId> dropTanda(const QUuid& id, const QPoint& point) {
         QString error;
@@ -1433,10 +1438,59 @@ TEST_F(DropTest, ATrackDroppedRightOfTheColumnsLandsAtTheRow) {
     const int columnsEnd = m_pView->horizontalHeader()->length();
     m_pView->resize(columnsEnd + 200, 600);
     QMimeData mimeData;
-    mimeData.setUrls({QUrl::fromLocalFile(
-            internalCollection()->getTrackDAO().getTrackLocation(m_d))});
+    setTrack(&mimeData, m_d);
     const QPoint point(columnsEnd + 100, upperHalf(1).y());
     enter(mimeData, point);
     drop(mimeData, point);
     EXPECT_EQ(QVector<TrackId>({m_a, m_d, m_b, m_c}), tracks());
+}
+
+// Track numbers alone do not tell a new track from the same one beside it.
+TEST_F(DropTest, ATrackAddedAboveATandaThatStartsWithItKeepsTheTanda) {
+    showPlaylist({m_a, m_b, m_c, m_d});
+    const QUuid tanda = makeTanda({1, 2, 3});
+    QMimeData mimeData;
+    setTrack(&mimeData, m_a);
+    enter(mimeData, upperHalf(0));
+    drop(mimeData, upperHalf(0));
+    EXPECT_EQ(QVector<TrackId>({m_a, m_a, m_b, m_c, m_d}), tracks());
+    const TandaSpan* pSpan = m_pEditor->tandaState()->spanById(tanda);
+    ASSERT_NE(nullptr, pSpan);
+    EXPECT_EQ(2, pSpan->anchorPosition);
+
+    // All of its tracks: the new ones are not the tanda.
+    ASSERT_EQ(3, m_pModel->addTracksWithTrackIds(m_pModel->index(1, 0), {m_a, m_b, m_c}, nullptr));
+    pSpan = m_pEditor->tandaState()->spanById(tanda);
+    ASSERT_NE(nullptr, pSpan);
+    EXPECT_EQ(5, pSpan->anchorPosition);
+
+    // Between its tracks: that still ends the tanda.
+    const int secondTrack = m_pModel->rowCount() - 3;
+    ASSERT_EQ(m_b, m_pModel->getTrackId(m_pModel->index(secondTrack, 0)));
+    ASSERT_EQ(1, m_pModel->addTracksWithTrackIds(m_pModel->index(secondTrack, 0), {m_a}, nullptr));
+    EXPECT_EQ(nullptr, m_pEditor->tandaState()->spanById(tanda));
+}
+
+TEST_F(DropTest, ACopyOfATandaAddedAboveItIsATandaToo) {
+    showPlaylist({m_a, m_b, m_c});
+    const QUuid tanda = makeTanda({1, 2});
+    const TandaEditor::TandaCopy copy =
+            TandaEditor::copyOf(*m_pEditor->tandaState()->spanById(tanda));
+    QString error;
+    const QVector<QUuid> added = m_pEditor->addTandas({copy}, 1, &error);
+    ASSERT_EQ(1, added.size()) << error.toStdString();
+    EXPECT_EQ(QVector<TrackId>({m_a, m_b, m_a, m_b, m_c}), tracks());
+    ASSERT_NE(nullptr, m_pEditor->tandaState()->spanById(tanda));
+    EXPECT_EQ(3, m_pEditor->tandaState()->spanById(tanda)->anchorPosition);
+    EXPECT_EQ(1, m_pEditor->tandaState()->spanById(added.first())->anchorPosition);
+}
+
+TEST_F(DropTest, ATrackAddedAboveATandaByOtherMeansKeepsTheTanda) {
+    // As "Add to TangoQ (top)" does.
+    showPlaylist({m_d, m_a, m_b});
+    const QUuid tanda = makeTanda({2, 3});
+    ASSERT_EQ(1, dao().insertTracksIntoPlaylist({m_a}, m_playlistId, 2));
+    const TandaSpan* pSpan = m_pEditor->tandaState()->spanById(tanda);
+    ASSERT_NE(nullptr, pSpan);
+    EXPECT_EQ(3, pSpan->anchorPosition);
 }

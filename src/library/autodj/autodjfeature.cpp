@@ -260,6 +260,7 @@ bool AutoDJFeature::moveTanda(
 bool AutoDJFeature::insertTracks(
         const QVector<TrackId>& tracks, int oneBasedPosition, QString* pError) {
     const QList<TrackId> trackIds(tracks.cbegin(), tracks.cend());
+    m_pTandaQueueState->expectInsertionAt(oneBasedPosition);
     const int added = m_playlistDao.insertTracksIntoPlaylist(
             trackIds, m_iAutoDJPlaylistId, oneBasedPosition);
     m_pTandaQueueState->reconcileQueue(
