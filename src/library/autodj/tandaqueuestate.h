@@ -83,6 +83,9 @@ class TandaQueueState : public QObject {
     /// Dissolution hooks used before ordinary queue operations.
     int dissolveForRemoval(const QVector<int>& oneBasedPositions);
     int dissolveForInsertion(int oneBasedPosition);
+    /// Call before tracks are added at a known position. Beside the same track,
+    /// the list alone does not tell which one is new.
+    void expectInsertionAt(int oneBasedPosition);
     int dissolveForIndividualMove(int oldPosition, int newPosition);
     int dissolveForReorder(const QVector<int>& oneBasedPositions);
 
@@ -122,6 +125,9 @@ class TandaQueueState : public QObject {
     void sortSpans();
     int indexById(const QUuid& id) const;
     int dissolveIf(const std::function<bool(const TandaSpan&)>& predicate);
+    /// The zero-based place where tracks were added to get this queue, or -1
+    /// when something else changed too.
+    int insertionStart(const QVector<TrackId>& queue, int expectedPosition) const;
 
     UserSettingsPointer m_pConfig;
     QSqlDatabase m_database;
@@ -129,4 +135,6 @@ class TandaQueueState : public QObject {
     QVector<TandaSpan> m_spans;
     QVector<TrackId> m_queueSnapshot;
     bool m_preserveUnchangedSpansOnNextReconcile{false};
+    // Where the next tracks are added, or 0 when that is not known.
+    int m_expectedInsertion{0};
 };
