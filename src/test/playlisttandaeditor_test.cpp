@@ -10,6 +10,8 @@
 #include <gtest/gtest.h>
 
 #include <QApplication>
+#include <QCursor>
+#include <QDrag>
 #include <QDropEvent>
 #include <QHeaderView>
 #include <QMimeData>
@@ -43,6 +45,7 @@
 #include "mixer/playerinfo.h"
 #include "test/librarytest.h"
 #include "track/track.h"
+#include "util/dnd.h"
 #include "widget/wtrackmenu.h"
 
 // Tandas in playlists, stage 1: a playlist keeps its own tandas in the
@@ -1493,4 +1496,30 @@ TEST_F(DropTest, ATrackAddedAboveATandaByOtherMeansKeepsTheTanda) {
     const TandaSpan* pSpan = m_pEditor->tandaState()->spanById(tanda);
     ASSERT_NE(nullptr, pSpan);
     EXPECT_EQ(3, pSpan->anchorPosition);
+}
+
+TEST_F(DropTest, TheDragIconStartsAtThePointer) {
+    showPlaylist({m_a, m_b});
+    // Takes ownership of the drags.
+    QObject source;
+    QList<QUrl> urls;
+    for (const int files : {1, 2}) {
+        auto* pMimeData = new QMimeData;
+        urls.append(QUrl::fromLocalFile(QStringLiteral("/Music/%1.mp3").arg(files)));
+        pMimeData->setUrls(urls);
+        auto* pDrag = new QDrag(&source);
+        pDrag->setMimeData(pMimeData);
+        const QPoint usual = pDrag->hotSpot();
+        DragAndDropHelper::setDragIcon(pDrag, m_pView.get());
+        EXPECT_FALSE(pDrag->pixmap().isNull());
+#ifdef Q_OS_MACOS
+        // For several files Qt wants the place in the window instead.
+        const QPoint expected = files > 1
+                ? m_pView->window()->mapFromGlobal(QCursor::pos()) - usual
+                : usual;
+#else
+        const QPoint expected = usual;
+#endif
+        EXPECT_EQ(expected, pDrag->hotSpot()) << files;
+    }
 }

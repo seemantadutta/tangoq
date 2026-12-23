@@ -1054,6 +1054,7 @@ void WTandaQueueView::startTandaDrag(const QUuid& id) {
             TandaEditor::encodeTandas(tandaCopiesFor(id)));
     auto* pDrag = new QDrag(this);
     pDrag->setMimeData(pMimeData);
+    DragAndDropHelper::setDragIcon(pDrag, this);
     pDrag->exec(Qt::CopyAction | Qt::MoveAction, Qt::MoveAction);
 }
 

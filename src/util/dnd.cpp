@@ -23,7 +23,7 @@ QDrag* dragUrls(
 
     QDrag* drag = new QDrag(pDragSource);
     drag->setMimeData(mimeData);
-    drag->setPixmap(QPixmap(":/images/library/ic_library_drag_and_drop.svg"));
+    DragAndDropHelper::setDragIcon(drag, pDragSource);
     drag->exec(Qt::CopyAction);
 
     return drag;
@@ -135,6 +135,24 @@ bool mouseMoveInitiatesDragHelper(QMouseEvent* pEvent, bool isPress) {
 }
 
 } // anonymous namespace
+
+// static
+void DragAndDropHelper::setDragIcon(QDrag* pDrag, const QWidget* pDragSource) {
+    // Without an icon, Qt shows the path of a file.
+    pDrag->setPixmap(QPixmap(QStringLiteral(":/images/library/ic_library_drag_and_drop.svg")));
+#ifdef Q_OS_MACOS
+    if (pDrag->mimeData() && pDrag->mimeData()->urls().size() > 1) {
+        // For more than one file, Qt takes the hot spot for the place in the
+        // window where the icon starts (QCocoaDrag::maybeDragMultipleItems()).
+        // Left as it is, the icon flies in from the top left corner. This puts
+        // it as far from the pointer as the icon of one file.
+        pDrag->setHotSpot(pDragSource->window()->mapFromGlobal(QCursor::pos()) -
+                pDrag->hotSpot());
+    }
+#else
+    Q_UNUSED(pDragSource);
+#endif
+}
 
 //static
 QList<mixxx::FileInfo> DragAndDropHelper::supportedTracksFromUrls(
