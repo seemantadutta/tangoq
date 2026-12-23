@@ -215,6 +215,13 @@ class WTrackMenu : public QMenu {
     const QModelIndexList& getTrackIndices() const;
 
     TrackIdList getTrackIds() const;
+    /// To show the menu: without adding external tracks to the library. Those
+    /// that are not in the library are left out.
+    TrackIdList findTrackIds() const;
+    TrackPointer findFirstTrackPointer() const;
+    /// To put the tracks somewhere. Tells the DJ if some files are missing.
+    TrackIdList getTrackIdsToAdd();
+    void showTracksNotFound(int count);
     QList<TrackRef> getTrackRefs() const;
 
     TrackPointer getFirstTrackPointer() const;

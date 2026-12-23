@@ -124,6 +124,17 @@ class TrackModel {
     // Gets the track ID of the track at the given QModelIndex
     virtual TrackId getTrackId(const QModelIndex& index) const = 0;
 
+    /// Like getTrack() and getTrackId(), but these never add the track to the
+    /// library. The lists of other programs, e.g. iTunes, show tracks that are
+    /// not in the library. For those, both return nothing. Use them to show
+    /// something about a track, and the ones above to do something with it.
+    virtual TrackPointer findTrack(const QModelIndex& index) const {
+        return getTrack(index);
+    }
+    virtual TrackId findTrackId(const QModelIndex& index) const {
+        return getTrackId(index);
+    }
+
     virtual CoverInfo getCoverInfo(const QModelIndex& index) const = 0;
 
     // Gets the rows of the track in the current result set. Returns an

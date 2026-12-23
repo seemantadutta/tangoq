@@ -48,6 +48,14 @@ TrackId ProxyTrackModel::getTrackId(const QModelIndex& index) const {
     return m_pTrackModel ? m_pTrackModel->getTrackId(indexSource) : TrackId();
 }
 
+TrackPointer ProxyTrackModel::findTrack(const QModelIndex& index) const {
+    return m_pTrackModel ? m_pTrackModel->findTrack(mapToSource(index)) : TrackPointer();
+}
+
+TrackId ProxyTrackModel::findTrackId(const QModelIndex& index) const {
+    return m_pTrackModel ? m_pTrackModel->findTrackId(mapToSource(index)) : TrackId();
+}
+
 QUrl ProxyTrackModel::getTrackUrl(const QModelIndex& index) const {
     if (!m_pTrackModel) {
         return {};

@@ -22,6 +22,8 @@ class BaseExternalPlaylistModel : public BaseSqlTableModel {
 
     TrackPointer getTrack(const QModelIndex& index) const override;
     TrackId getTrackId(const QModelIndex& index) const override;
+    TrackPointer findTrack(const QModelIndex& index) const override;
+    TrackId findTrackId(const QModelIndex& index) const override;
     bool isColumnInternal(int column) override;
     Qt::ItemFlags flags(const QModelIndex& index) const override;
     Capabilities getCapabilities() const override;

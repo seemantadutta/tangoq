@@ -258,7 +258,7 @@ void WTrackTableView::slotGuiTick50ms(double /*unused*/) {
                 // line, which totals a selected tanda's tracks - still update.
                 TrackModel* pTrackModel = getTrackModel();
                 emit trackSelected(pTrackModel
-                                ? pTrackModel->getTrack(indices.first())
+                                ? pTrackModel->findTrack(indices.first())
                                 : TrackPointer());
             } else {
                 // None or multiple tracks have been selected
@@ -1627,7 +1627,7 @@ QList<TrackId> WTrackTableView::getSelectedTrackIds() const {
     QList<TrackId> trackIds;
     trackIds.reserve(rows.size());
     for (const QModelIndex& row: rows) {
-        const TrackId trackId = pTrackModel->getTrackId(row);
+        const TrackId trackId = pTrackModel->findTrackId(row);
         if (trackId.isValid()) {
             trackIds.append(trackId);
         } else {
@@ -1655,7 +1655,7 @@ TrackId WTrackTableView::getCurrentTrackId() const {
 
     const QModelIndex current = pSelectionModel->currentIndex();
     if (current.isValid()) {
-        return pTrackModel->getTrackId(current);
+        return pTrackModel->findTrackId(current);
     }
     return {};
 }
@@ -1742,7 +1742,16 @@ void WTrackTableView::addToAutoDJ(PlaylistDAO::AutoDJSendLoc loc) {
         return;
     }
 
-    const QList<TrackId> trackIds = getSelectedTrackIds();
+    // Unlike getSelectedTrackIds(), this adds external tracks to the library.
+    const QModelIndexList rows = getSelectedRows();
+    QList<TrackId> trackIds;
+    trackIds.reserve(rows.size());
+    for (const QModelIndex& row : rows) {
+        const TrackId trackId = pTrackModel->getTrackId(row);
+        if (trackId.isValid()) {
+            trackIds.append(trackId);
+        }
+    }
     if (trackIds.isEmpty()) {
         qWarning() << "No tracks selected for AutoDJ";
         return;

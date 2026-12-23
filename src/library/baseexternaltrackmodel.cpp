@@ -61,6 +61,12 @@ TrackPointer BaseExternalTrackModel::getTrack(const QModelIndex& index) const {
         return TrackPointer();
     }
 
+    if (!m_pTrackCollectionManager->isTrackAvailable(location)) {
+        // Do not fill the library with tracks that cannot be played.
+        qWarning() << "External track not found:" << location;
+        return TrackPointer();
+    }
+
     bool track_already_in_library = false;
     TrackPointer pTrack = m_pTrackCollectionManager->getOrAddTrack(
             TrackRef::fromFilePath(location),
@@ -83,6 +89,18 @@ TrackPointer BaseExternalTrackModel::getTrack(const QModelIndex& index) const {
         qWarning() << "Failed to load external track" << location;
     }
     return pTrack;
+}
+
+TrackPointer BaseExternalTrackModel::findTrack(const QModelIndex& index) const {
+    const TrackId trackId = findTrackId(index);
+    return trackId.isValid() ? m_pTrackCollectionManager->getTrackById(trackId)
+                             : TrackPointer();
+}
+
+TrackId BaseExternalTrackModel::findTrackId(const QModelIndex& index) const {
+    return m_pTrackCollectionManager->findTrackIdByLocation(
+            QDir::fromNativeSeparators(getFieldString(
+                    index, ColumnCache::COLUMN_TRACKLOCATIONSTABLE_LOCATION)));
 }
 
 TrackId BaseExternalTrackModel::getTrackId(const QModelIndex& index) const {

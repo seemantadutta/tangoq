@@ -51,6 +51,11 @@ class TrackCollectionManager: public QObject,
             TrackId trackId) const;
     TrackPointer getTrackByRef(
             const TrackRef& trackRef) const;
+    /// The library track with this file. Never adds it. Invalid if there is none.
+    TrackId findTrackIdByLocation(const QString& location) const;
+    /// Whether the file is in the library already, or could be added because
+    /// it exists.
+    bool isTrackAvailable(const QString& location) const;
     QList<TrackId> resolveTrackIdsFromUrls(
             const QList<QUrl>& urls,
             bool addMissing) const;

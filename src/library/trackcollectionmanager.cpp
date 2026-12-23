@@ -1,5 +1,6 @@
 #include "library/trackcollectionmanager.h"
 
+#include <QFileInfo>
 #include <utility>
 
 #include "library/externaltrackcollection.h"
@@ -466,6 +467,14 @@ void TrackCollectionManager::purgeAllTracks(const QDir& rootDir) const {
     for (const auto& externalTrackCollection : m_externalCollections) {
         externalTrackCollection->purgeAllTracks(rootDir);
     }
+}
+
+TrackId TrackCollectionManager::findTrackIdByLocation(const QString& location) const {
+    return m_pInternalCollection->findTrackIdByLocation(location);
+}
+
+bool TrackCollectionManager::isTrackAvailable(const QString& location) const {
+    return findTrackIdByLocation(location).isValid() || QFileInfo::exists(location);
 }
 
 TrackPointer TrackCollectionManager::getOrAddTrack(
