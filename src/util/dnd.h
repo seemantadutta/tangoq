@@ -36,6 +36,9 @@ class DragAndDropHelper final {
             QWidget* pDragSource,
             const QString& sourceIdentifier);
 
+    /// The icon that follows the pointer. Set the data of the drag first.
+    static void setDragIcon(QDrag* pDrag, const QWidget* pDragSource);
+
     static QDrag* dragTrackLocations(
             const QList<QString>& locations,
             QWidget* pDragSource,
