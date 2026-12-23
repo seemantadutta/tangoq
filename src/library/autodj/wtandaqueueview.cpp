@@ -472,7 +472,7 @@ void WTandaQueueView::dropEvent(QDropEvent* pEvent) {
         QString error;
         const QVector<TandaEditor::TandaCopy> tandas = TandaEditor::decodeTandas(
                 pEvent->mimeData()->data(TandaEditor::kTandaMimeType));
-        if (editor()->addTandas(tandas, dropPosition(dropPoint), &error).isEmpty() &&
+        if (editor()->addTandas(tandas, tandaDropPosition(dropPoint), &error).isEmpty() &&
                 !error.isEmpty()) {
             showError(error);
         }
@@ -948,16 +948,16 @@ void WTandaQueueView::setContextTanda(const QUuid& id) {
 
 int WTandaQueueView::destinationAnchorForDrop(
         const QPoint& position, const QUuid& id) const {
-    TandaQueueModel* pModel = tandaModel();
     const TandaQueueState* pState = tandaState();
     const TandaSpan* pSpan = pState ? pState->spanById(id) : nullptr;
-    if (!pModel || !pSpan) {
+    const int dropAt = tandaDropPosition(position);
+    if (!pSpan || dropAt <= 0) {
         return -1;
     }
-    const int queueSize = static_cast<int>(pState->queueSnapshot().size());
-    const int length = pSpan->members.size();
-    const int dropAt = dropPosition(position);
-    return dropAt > queueSize ? queueSize - length + 1 : dropAt;
+    // The tracks after the tanda move up to fill its place.
+    return dropAt > pSpan->anchorPosition
+            ? dropAt - static_cast<int>(pSpan->members.size())
+            : dropAt;
 }
 
 int WTandaQueueView::dropPosition(const QPoint& position) const {
@@ -966,17 +966,9 @@ int WTandaQueueView::dropPosition(const QPoint& position) const {
     if (!pModel || !pState) {
         return -1;
     }
-    const int end = static_cast<int>(pState->queueSnapshot().size()) + 1;
-    int row = rowAt(position.y());
-    if (row < 0) {
-        return end;
-    }
-    const int height = rowHeight(row);
-    if (height > 0 && position.y() > rowViewportPosition(row) + height / 2) {
-        ++row;
-    }
+    const int row = dropRowAt(position);
     if (row >= pModel->rowCount()) {
-        return end;
+        return static_cast<int>(pState->queueSnapshot().size()) + 1;
     }
     if (pModel->isHeaderRow(row)) {
         const TandaSpan* pTarget = pState->spanById(pModel->tandaIdForRow(row));
@@ -984,6 +976,15 @@ int WTandaQueueView::dropPosition(const QPoint& position) const {
     }
     const int sourceRow = pModel->sourceRowForVisibleRow(row);
     return sourceRow >= 0 ? sourceRow + 1 : -1;
+}
+
+int WTandaQueueView::tandaDropPosition(const QPoint& position) const {
+    const int dropAt = dropPosition(position);
+    const TandaQueueState* pState = tandaState();
+    const TandaSpan* pTarget = pState ? pState->spanAtPosition(dropAt) : nullptr;
+    return pTarget && pTarget->anchorPosition < dropAt
+            ? pTarget->anchorPosition + static_cast<int>(pTarget->members.size())
+            : dropAt;
 }
 
 bool WTandaQueueView::acceptsTandasFrom(const QDropEvent* pEvent) const {
