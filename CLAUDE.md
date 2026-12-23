@@ -19,6 +19,12 @@ current flow in code rather than assuming.
 
 **Use clear language, avoid run on sentences.**
 
+**Write all responses to the user in ASD-STE100 (Simplified Technical English).**
+Use short sentences: a maximum of 20 words for instructions and 25 words for
+descriptions. Give one instruction in each sentence. Use the active voice and
+simple verb tenses. Use one word for one meaning, and do not use contractions.
+Keep the exact names of commands, files, controls and UI labels.
+
 **Never launch `tangoq.exe`.** The user launches it. It has no
 `WIN32_EXECUTABLE` property, so it is a console-subsystem binary and its
 `qDebug` output arrives in the Claude Code window as mojibake. Redirecting both
