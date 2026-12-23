@@ -16,6 +16,7 @@
 #include <QStyleOptionViewItem>
 #include <QTest>
 #include <memory>
+#include <vector>
 
 #include "control/controllinpotmeter.h"
 #include "control/controlobject.h"
@@ -39,6 +40,7 @@
 #include "mixer/playermanager.h"
 #include "sources/soundsourceproxy.h"
 #include "test/librarytest.h"
+#include "test/trackviewcontrols.h"
 #include "track/track.h"
 
 using ::testing::_;
@@ -3809,6 +3811,14 @@ TEST_F(PlayingRowTest, ATrackFollowedByItselfMovesTheHighlightAndRepaints) {
 }
 
 TEST_F(PlayingRowTest, CopiesInARowAreHighlightedInTurnAcrossTheSilentGap) {
+    // While the test waits, PlayerInfo looks for the deck that is heard.
+    std::vector<std::unique_ptr<ControlObject>> deckControls;
+    for (int deck = 0; deck < 4; ++deck) {
+        for (const auto& item : {QStringLiteral("pregain"), QStringLiteral("volume")}) {
+            deckControls.push_back(std::make_unique<ControlObject>(
+                    ConfigKey(PlayerManager::groupForDeck(deck), item)));
+        }
+    }
     play(QStringLiteral("AAAB"));
     pProcessor->setTransitionMode(AutoDJProcessor::TransitionMode::TandaTransition);
     pProcessor->setTandaGapSeconds(1);
@@ -4100,6 +4110,7 @@ class PlayingRowLookTest : public PlayingRowTest {
         return count;
     }
 
+    const TrackViewControls m_viewControls;
     std::unique_ptr<QWidget> m_pWindow;
     std::unique_ptr<WTandaQueueView> m_pWidget;
 };
