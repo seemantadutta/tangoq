@@ -4110,7 +4110,7 @@ class PlayingRowLookTest : public PlayingRowTest {
         return count;
     }
 
-    const TrackViewControls m_viewControls;
+    TrackViewControls m_viewControls;
     std::unique_ptr<QWidget> m_pWindow;
     std::unique_ptr<WTandaQueueView> m_pWidget;
 };
