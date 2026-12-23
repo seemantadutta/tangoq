@@ -7,6 +7,9 @@
 
 #include "library/tabledelegates/outlinedrowdelegate.h"
 
+#include <QBrush>
+#include <QPainter>
+
 #include "moc_outlinedrowdelegate.cpp"
 
 void OutlinedRowDelegate::paint(QPainter* pPainter,
@@ -19,6 +22,12 @@ void OutlinedRowDelegate::paint(QPainter* pPainter,
     opt.state.setFlag(QStyle::State_Selected, false);
     // The skins darken the current cell of a row that is not selected.
     opt.state.setFlag(QStyle::State_HasFocus, false);
+    // Qt has painted the cell as selected already. The background of the row
+    // covers that, but not whole in every style: on Windows lines stay visible.
+    const QBrush background = index.data(Qt::BackgroundRole).value<QBrush>();
+    if (background.style() != Qt::NoBrush && background.isOpaque()) {
+        pPainter->fillRect(opt.rect, background);
+    }
     m_pCellDelegate->paint(pPainter, opt, index);
 }
 

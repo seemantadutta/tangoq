@@ -4431,7 +4431,8 @@ TEST_F(PlayingRowLookTest, ACollapsedPlayingTandaMovesButItsArrowStays) {
     const auto arrow = [](const QImage& cell) {
         return cell.copy(0, 0, static_cast<int>(18 * cell.devicePixelRatio()), cell.height());
     };
-    for (const int width : {60, 500}) {
+    // The font is a third larger on Windows, and the arrow needs room as well.
+    for (const int width : {120, 500}) {
         m_pWidget->setColumnWidth(title, width);
         for (const auto animation : {PlayingRowAnimation::Glide, PlayingRowAnimation::Scroll}) {
             style()->setAnimation(animation);
