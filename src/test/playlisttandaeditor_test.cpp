@@ -18,12 +18,17 @@
 #include "library/autodj/performanceregistry.h"
 #include "library/autodj/tandaqueuemodel.h"
 #include "library/autodj/tandaqueuestate.h"
+#include "library/baseexternalplaylistmodel.h"
+#include "library/baseexternaltrackmodel.h"
 #include "library/basetrackcache.h"
+#include "library/browse/browsetablemodel.h"
+#include "library/browse/browsethread.h"
 #include "library/dao/playlistdao.h"
 #include "library/dao/settingsdao.h"
 #include "library/dao/trackschema.h"
 #include "library/librarytablemodel.h"
 #include "library/playlisttablemodel.h"
+#include "library/proxytrackmodel.h"
 #include "library/sidebarmodel.h"
 #include "library/trackcollection.h"
 #include "library/trackset/crate/crate.h"
@@ -1039,4 +1044,190 @@ TEST_F(LibraryCortinaTest, TheLibraryMenuSetsAndClearsTheMark) {
     pClear->trigger();
     EXPECT_FALSE(CortinaRegistry::instance().contains(m_a));
     EXPECT_TRUE(CortinaRegistry::instance().contains(m_b));
+}
+
+// The lists of iTunes and other programs. Looking at a track there must not
+// add it to the library.
+
+class ExternalListTest : public LibraryCortinaTest {
+  protected:
+    void SetUp() override {
+        LibraryCortinaTest::SetUp();
+        // The numbers in iTunes have nothing to do with the ones in TangoQ.
+        addToITunes(kNew, getTestDir().filePath(QStringLiteral("id3-test-data/TOAL_TPE2.mp3")));
+        addToITunes(kMissing, QStringLiteral("/no/such/folder/Lost.mp3"));
+        addToITunes(kKnown,
+                internalCollection()->getTrackDAO().getTrackLocation(m_a));
+        QSqlQuery query(db());
+        ASSERT_TRUE(query.exec(QStringLiteral(
+                "INSERT INTO itunes_playlists (id, name) VALUES (1, 'Set')")));
+        ASSERT_TRUE(query.exec(QStringLiteral(
+                "INSERT INTO itunes_playlist_tracks (playlist_id, track_id, position) "
+                "SELECT 1, id, id FROM itunes_library")));
+
+        m_pITunesCache = QSharedPointer<BaseTrackCache>::create(internalCollection(),
+                QStringLiteral("itunes_library"),
+                LIBRARYTABLE_ID,
+                QStringList{LIBRARYTABLE_ID,
+                        LIBRARYTABLE_ARTIST,
+                        LIBRARYTABLE_TITLE,
+                        TRACKLOCATIONSTABLE_LOCATION},
+                QStringList{LIBRARYTABLE_TITLE},
+                false);
+        m_pLibraryList = std::make_unique<BaseExternalTrackModel>(nullptr,
+                trackCollectionManager(),
+                "itunes_test",
+                QStringLiteral("itunes_library"),
+                m_pITunesCache);
+        m_pLibraryList->setSearch(QString());
+        m_pLibraryList->select();
+        m_pPlaylist = std::make_unique<BaseExternalPlaylistModel>(nullptr,
+                trackCollectionManager(),
+                "itunes_playlist_test",
+                QStringLiteral("itunes_playlists"),
+                QStringLiteral("itunes_playlist_tracks"),
+                m_pITunesCache);
+        m_pPlaylist->setPlaylistById(1);
+        m_pPlaylist->select();
+        ASSERT_EQ(3, m_pLibraryList->rowCount());
+        ASSERT_EQ(3, m_pPlaylist->rowCount());
+    }
+
+    void addToITunes(int id, const QString& location) {
+        QSqlQuery query(db());
+        query.prepare(QStringLiteral(
+                "INSERT INTO itunes_library (id, artist, title, location) "
+                "VALUES (:id, 'iTunes artist', 'iTunes title', :location)"));
+        query.bindValue(QStringLiteral(":id"), id);
+        query.bindValue(QStringLiteral(":location"), location);
+        ASSERT_TRUE(query.exec());
+    }
+
+    int tracksInLibrary() {
+        QSqlQuery query(db());
+        EXPECT_TRUE(query.exec(QStringLiteral("SELECT COUNT(*) FROM library")));
+        return query.next() ? query.value(0).toInt() : -1;
+    }
+
+    QList<BaseSqlTableModel*> lists() const {
+        return {m_pLibraryList.get(), m_pPlaylist.get()};
+    }
+
+    static QModelIndex indexOf(const BaseSqlTableModel& list, int iTunesId) {
+        for (int row = 0; row < list.rowCount(); ++row) {
+            const QModelIndex index = list.index(row, 0);
+            if (index.data(Qt::EditRole).toInt() == iTunesId) {
+                return index;
+            }
+        }
+        ADD_FAILURE() << "not in the list: " << iTunesId;
+        return {};
+    }
+
+    static constexpr int kNew = 901;
+    static constexpr int kMissing = 902;
+    static constexpr int kKnown = 903;
+
+    std::unique_ptr<BaseExternalTrackModel> m_pLibraryList;
+    std::unique_ptr<BaseExternalPlaylistModel> m_pPlaylist;
+
+  private:
+    QSharedPointer<BaseTrackCache> m_pITunesCache;
+};
+
+TEST_F(ExternalListTest, LookingATrackUpDoesNotAddIt) {
+    const int before = tracksInLibrary();
+    const auto pLists = lists();
+    for (const BaseSqlTableModel* pList : pLists) {
+        EXPECT_EQ(nullptr, pList->findTrack(indexOf(*pList, kNew)));
+        EXPECT_FALSE(pList->findTrackId(indexOf(*pList, kNew)).isValid());
+        // A track that is in the library is found.
+        EXPECT_EQ(m_a, pList->findTrackId(indexOf(*pList, kKnown)));
+        const TrackPointer pKnown = pList->findTrack(indexOf(*pList, kKnown));
+        ASSERT_TRUE(pKnown);
+        EXPECT_EQ(m_a, pKnown->getId());
+    }
+    EXPECT_EQ(before, tracksInLibrary());
+}
+
+TEST_F(ExternalListTest, UsingATrackStillAddsIt) {
+    const int before = tracksInLibrary();
+    const TrackPointer pTrack = m_pPlaylist->getTrack(indexOf(*m_pPlaylist, kNew));
+    ASSERT_TRUE(pTrack);
+    EXPECT_EQ(QStringLiteral("iTunes title"), pTrack->getTitle());
+    EXPECT_EQ(before + 1, tracksInLibrary());
+    EXPECT_EQ(pTrack->getId(), m_pPlaylist->findTrackId(indexOf(*m_pPlaylist, kNew)));
+}
+
+TEST_F(ExternalListTest, AMissingFileIsNeverAdded) {
+    const int before = tracksInLibrary();
+    const auto pLists = lists();
+    for (const BaseSqlTableModel* pList : pLists) {
+        EXPECT_EQ(nullptr, pList->getTrack(indexOf(*pList, kMissing)));
+        EXPECT_FALSE(pList->getTrackId(indexOf(*pList, kMissing)).isValid());
+    }
+    EXPECT_EQ(before, tracksInLibrary());
+}
+
+TEST_F(ExternalListTest, OpeningTheMenuDoesNotAddTracks) {
+    CortinaRegistry::instance().mark(m_a);
+    const int before = tracksInLibrary();
+    const auto pLists = lists();
+    for (BaseSqlTableModel* pList : pLists) {
+        WTrackMenu menu(nullptr,
+                config(),
+                nullptr,
+                WTrackMenu::Feature::AutoDJ | WTrackMenu::Feature::SearchRelated |
+                        WTrackMenu::Feature::FindOnWeb,
+                pList);
+        menu.loadTrackModelIndices({indexOf(*pList, kNew)});
+        QAction* pAdd = visibleAction(menu, "Add to TangoQ as Cortina");
+        ASSERT_NE(nullptr, pAdd);
+        EXPECT_TRUE(pAdd->isEnabled());
+
+        // The one that is in the library is a cortina already.
+        menu.loadTrackModelIndices({indexOf(*pList, kKnown)});
+        pAdd = visibleAction(menu, "Add to TangoQ as Cortina");
+        ASSERT_NE(nullptr, pAdd);
+        EXPECT_FALSE(pAdd->isEnabled());
+
+        // A track that is not in the library cannot be a cortina yet.
+        menu.loadTrackModelIndices({indexOf(*pList, kKnown), indexOf(*pList, kNew)});
+        pAdd = visibleAction(menu, "Add to TangoQ as Cortinas");
+        ASSERT_NE(nullptr, pAdd);
+        EXPECT_TRUE(pAdd->isEnabled());
+    }
+    EXPECT_EQ(before, tracksInLibrary());
+}
+
+TEST_F(ExternalListTest, LookingAtAFileInTheComputerViewDoesNotAddIt) {
+    BrowseTableModel files(nullptr, trackCollectionManager(), nullptr);
+    const auto addFile = [&files](const QString& location) {
+        QList<QStandardItem*> row;
+        for (int column = 0; column < files.columnCount(); ++column) {
+            row.append(new QStandardItem(
+                    column == COLUMN_NATIVELOCATION ? location : QString()));
+        }
+        files.appendRow(row);
+    };
+    addFile(getTestDir().filePath(QStringLiteral("id3-test-data/TOAL_TPE2.mp3")));
+    addFile(internalCollection()->getTrackDAO().getTrackLocation(m_a));
+    ASSERT_EQ(2, files.rowCount());
+    const int before = tracksInLibrary();
+
+    // The Computer view shows its files through this proxy.
+    ProxyTrackModel proxy(&files, true);
+    ASSERT_EQ(2, proxy.rowCount());
+    int found = 0;
+    for (int row = 0; row < proxy.rowCount(); ++row) {
+        const TrackId trackId = proxy.findTrackId(proxy.index(row, 0));
+        const TrackPointer pTrack = proxy.findTrack(proxy.index(row, 0));
+        EXPECT_EQ(trackId.isValid(), pTrack != nullptr);
+        if (trackId.isValid()) {
+            EXPECT_EQ(m_a, trackId);
+            ++found;
+        }
+    }
+    EXPECT_EQ(1, found);
+    EXPECT_EQ(before, tracksInLibrary());
 }

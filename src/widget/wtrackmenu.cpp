@@ -306,7 +306,7 @@ void WTrackMenu::createMenus() {
                     // Clear in closeEvent() only? And create actions on aboutToShow
                     // only if it's empty?
                     m_pSearchRelatedMenu->clear();
-                    const auto pTrack = getFirstTrackPointer();
+                    const auto pTrack = findFirstTrackPointer();
                     if (pTrack) {
                         // Ensure it's enabled, else we can't add actions.
                         VERIFY_OR_DEBUG_ASSERT(m_pSearchRelatedMenu->isEnabled()) {
@@ -334,7 +334,7 @@ void WTrackMenu::createMenus() {
                 this,
                 [this] {
                     m_pFindOnWebMenu->clear();
-                    const auto pTrack = getFirstTrackPointer();
+                    const auto pTrack = findFirstTrackPointer();
                     if (pTrack) {
                         mixxx::library::createFindOnWebSubmenus(
                                 m_pFindOnWebMenu,
@@ -1131,7 +1131,7 @@ void WTrackMenu::updateMenus() {
         // Note: track nullptr can happen when TrackDAO returns nullptr because
         // the selected track references a file referenced by another cached track.
         DEBUG_ASSERT(m_pSearchRelatedMenu);
-        const auto pTrack = getFirstTrackPointer();
+        const auto pTrack = findFirstTrackPointer();
         m_pSearchRelatedMenu->setEnabled(pTrack != nullptr);
         // TODO Only enable for single track?
     }
@@ -1169,7 +1169,7 @@ void WTrackMenu::updateMenus() {
                 !containsPlayingTrack;
         m_pCortinaToggleAct->setVisible(show);
         if (show) {
-            const TrackIdList trackIds = getTrackIds();
+            const TrackIdList trackIds = findTrackIds();
             // Plural for a selection of several tracks.
             const bool several = trackIds.size() > 1;
             if (selectionIsAllCortinas()) {
@@ -1264,7 +1264,7 @@ void WTrackMenu::updateMenus() {
         if (show) {
             m_pDisplayNameAct->setText(
                     TrackLabelRegistry::instance().contains(
-                            getTrackIds().value(0))
+                            findTrackIds().value(0))
                             ? tr("Change display name...")
                             : tr("Set display name..."));
         }
@@ -1439,7 +1439,7 @@ void WTrackMenu::updateMenus() {
             if (singleTrackSelected) {
                 TrackPointer pTrack;
                 if (m_pTrackModel) {
-                    pTrack = getFirstTrackPointer();
+                    pTrack = findFirstTrackPointer();
                 } else if (m_pTrack) {
                     pTrack = m_pTrack;
                 }
@@ -1521,7 +1521,7 @@ void WTrackMenu::updateMenus() {
     }
 
     if (featureIsEnabled(Feature::FindOnWeb)) {
-        const auto pTrack = getFirstTrackPointer();
+        const auto pTrack = findFirstTrackPointer();
         const bool enableMenu = pTrack ? WFindOnWebMenu::hasEntriesForTrack(*pTrack) : false;
         m_pFindOnWebMenu->setEnabled(enableMenu);
     }
@@ -1595,6 +1595,39 @@ TrackIdList WTrackMenu::getTrackIds() const {
     return trackIds;
 }
 
+TrackIdList WTrackMenu::findTrackIds() const {
+    if (!m_pTrackModel || dynamic_cast<const TandaQueueModel*>(m_pTrackModel)) {
+        return getTrackIds();
+    }
+    TrackIdList trackIds;
+    trackIds.reserve(m_trackIndexList.size());
+    for (const auto& index : m_trackIndexList) {
+        const auto trackId = m_pTrackModel->findTrackId(index);
+        if (trackId.isValid()) {
+            trackIds.push_back(trackId);
+        }
+    }
+    return trackIds;
+}
+
+TrackIdList WTrackMenu::getTrackIdsToAdd() {
+    const TrackIdList trackIds = getTrackIds();
+    if (m_pTrackModel && trackIds.size() < m_trackIndexList.size() &&
+            !dynamic_cast<const TandaQueueModel*>(m_pTrackModel)) {
+        showTracksNotFound(static_cast<int>(m_trackIndexList.size() - trackIds.size()));
+    }
+    return trackIds;
+}
+
+void WTrackMenu::showTracksNotFound(int count) {
+    QMessageBox::warning(nullptr,
+            tr("Tracks Not Added"),
+            tr("%n track(s) could not be added. The files may have been moved "
+               "or deleted, or their disk may not be connected.",
+                    "",
+                    count));
+}
+
 QList<TrackRef> WTrackMenu::getTrackRefs() const {
     QList<TrackRef> trackRefs;
     if (m_pTrackModel) {
@@ -1630,6 +1663,19 @@ TrackPointer WTrackMenu::getFirstTrackPointer() const {
         return TrackPointer();
     }
     return m_pTrack;
+}
+
+TrackPointer WTrackMenu::findFirstTrackPointer() const {
+    if (!m_pTrackModel) {
+        return m_pTrack;
+    }
+    for (const auto& index : m_trackIndexList) {
+        const auto pTrack = m_pTrackModel->findTrack(index);
+        if (pTrack) {
+            return pTrack;
+        }
+    }
+    return TrackPointer();
 }
 
 TrackPointerList WTrackMenu::getTrackPointers() const {
@@ -1690,7 +1736,6 @@ const QModelIndexList& WTrackMenu::getTrackIndices() const {
 }
 
 void WTrackMenu::slotOpenInFileBrowser() {
-    const auto trackRefs = getTrackRefs();
     // Warn when opening many files to prevent system hangs
     constexpr int kMaxFilesToOpenInBrowser = 10;
     if (getTrackCount() > kMaxFilesToOpenInBrowser) {
@@ -1711,9 +1756,17 @@ void WTrackMenu::slotOpenInFileBrowser() {
     }
 
     QStringList locations;
-    locations.reserve(trackRefs.size());
-    for (const auto& trackRef : trackRefs) {
-        locations << trackRef.getLocation();
+    // Only the locations are needed, so nothing is added to the library.
+    if (m_pTrackModel) {
+        locations.reserve(m_trackIndexList.size());
+        for (const auto& index : std::as_const(m_trackIndexList)) {
+            const QString location = m_pTrackModel->getTrackLocation(index);
+            if (!location.isEmpty()) {
+                locations << location;
+            }
+        }
+    } else if (m_pTrack) {
+        locations << m_pTrack->getLocation();
     }
     mixxx::DesktopHelper::openInFileBrowser(locations);
 }
@@ -1861,7 +1914,7 @@ void WTrackMenu::slotPopulatePlaylistMenu() {
 }
 
 void WTrackMenu::addSelectionToPlaylist(int iPlaylistId) {
-    const TrackIdList trackIds = getTrackIds();
+    const TrackIdList trackIds = getTrackIdsToAdd();
     if (trackIds.isEmpty()) {
         qWarning() << "No tracks selected for playlist";
         return;
@@ -1926,7 +1979,9 @@ void WTrackMenu::slotPopulateCrateMenu() {
         return;
     }
     m_pCrateMenu->clear();
-    const TrackIdList trackIds = getTrackIds();
+    const TrackIdList trackIds = findTrackIds();
+    // Tracks that are not in the library yet are in no crate.
+    const bool allInLibrary = trackIds.size() >= getTrackCount();
 
     CrateSummarySelectResult allCrates(
             m_pLibrary->trackCollectionManager()
@@ -1963,7 +2018,7 @@ void WTrackMenu::slotPopulateCrateMenu() {
 
         if (crate.getTrackCount() == 0) {
             pCheckBox->setChecked(false);
-        } else if (crate.getTrackCount() == (uint)trackIds.length()) {
+        } else if (allInLibrary && crate.getTrackCount() == (uint)trackIds.length()) {
             pCheckBox->setChecked(true);
         } else {
             pCheckBox->setTristate(true);
@@ -1999,7 +2054,7 @@ void WTrackMenu::updateSelectionCrates(QWidget* pWidget) {
     }
     CrateId crateId = pCheckBox->property("crateId").value<CrateId>();
 
-    const TrackIdList trackIds = getTrackIds();
+    const TrackIdList trackIds = getTrackIdsToAdd();
 
     if (trackIds.isEmpty()) {
         qWarning() << "No tracks selected for crate";
@@ -2030,7 +2085,7 @@ void WTrackMenu::updateSelectionCrates(QWidget* pWidget) {
 }
 
 void WTrackMenu::addSelectionToNewCrate() {
-    const TrackIdList trackIds = getTrackIds();
+    const TrackIdList trackIds = getTrackIdsToAdd();
 
     if (trackIds.isEmpty()) {
         qWarning() << "No tracks selected for crate";
@@ -2279,6 +2334,9 @@ void WTrackMenu::slotColorPicked(const mixxx::RgbColor::optional_t& color) {
 void WTrackMenu::loadSelectionToGroup(const QString& group, bool play) {
     TrackPointer pTrack = getFirstTrackPointer();
     if (!pTrack) {
+        if (m_pTrackModel && !m_trackIndexList.isEmpty()) {
+            showTracksNotFound(static_cast<int>(m_trackIndexList.size()));
+        }
         return;
     }
 
@@ -2516,7 +2574,7 @@ void WTrackMenu::slotResetOutroCue() {
 }
 
 QString WTrackMenu::previewDeckGroupForSelectedTrack() const {
-    const TrackIdList trackIds = getTrackIds();
+    const TrackIdList trackIds = findTrackIds();
     if (trackIds.size() != 1) {
         return QString();
     }
@@ -3342,7 +3400,7 @@ void WTrackMenu::slotAddToAutoDJReplace() {
 }
 
 void WTrackMenu::addToAutoDJ(PlaylistDAO::AutoDJSendLoc loc) {
-    const TrackIdList trackIds = getTrackIds();
+    const TrackIdList trackIds = getTrackIdsToAdd();
     if (trackIds.empty()) {
         qWarning() << "No tracks selected for AutoDJ";
         return;
@@ -3466,8 +3524,10 @@ bool WTrackMenu::isLibraryCortinaList() const {
 }
 
 bool WTrackMenu::selectionIsAllCortinas() const {
-    const TrackIdList trackIds = getTrackIds();
-    return !trackIds.isEmpty() &&
+    const TrackIdList trackIds = findTrackIds();
+    // Fewer tracks than rows: some are not in the library yet, so they cannot
+    // be cortinas.
+    return !trackIds.isEmpty() && trackIds.size() >= getTrackCount() &&
             std::all_of(trackIds.cbegin(), trackIds.cend(), [](TrackId trackId) {
                 return CortinaRegistry::instance().contains(trackId);
             });
@@ -3478,7 +3538,7 @@ void WTrackMenu::slotStartAtBeginning() {
 }
 
 bool WTrackMenu::selectionContainsPlayingTrack() const {
-    const TrackIdList trackIds = getTrackIds();
+    const TrackIdList trackIds = findTrackIds();
     if (trackIds.isEmpty()) {
         return false;
     }

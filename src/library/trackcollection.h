@@ -52,6 +52,11 @@ class TrackCollection : public QObject,
         return m_crates;
     }
 
+    /// The track with this file, or an invalid id. Never adds it.
+    TrackId findTrackIdByLocation(const QString& location) const {
+        return m_trackDao.getTrackIdByLocation(location);
+    }
+
     TrackDAO& getTrackDAO() {
         DEBUG_ASSERT_QOBJECT_THREAD_AFFINITY(this);
         return m_trackDao;

@@ -276,6 +276,12 @@ TrackPointer BansheePlaylistModel::getTrack(const QModelIndex& index) const {
         return TrackPointer();
     }
 
+    if (!m_pTrackCollectionManager->isTrackAvailable(location)) {
+        // Do not fill the library with tracks that cannot be played.
+        qWarning() << "External track not found:" << location;
+        return TrackPointer();
+    }
+
     bool track_already_in_library = false;
     TrackPointer pTrack = m_pTrackCollectionManager->getOrAddTrack(
             TrackRef::fromFilePath(location),
@@ -305,6 +311,16 @@ TrackPointer BansheePlaylistModel::getTrack(const QModelIndex& index) const {
         pTrack->setComposer(getFieldString(index, ColumnCache::COLUMN_LIBRARYTABLE_COMPOSER));
     }
     return pTrack;
+}
+
+TrackPointer BansheePlaylistModel::findTrack(const QModelIndex& index) const {
+    const TrackId trackId = findTrackId(index);
+    return trackId.isValid() ? m_pTrackCollectionManager->getTrackById(trackId)
+                             : TrackPointer();
+}
+
+TrackId BansheePlaylistModel::findTrackId(const QModelIndex& index) const {
+    return m_pTrackCollectionManager->findTrackIdByLocation(getTrackLocation(index));
 }
 
 TrackId BansheePlaylistModel::getTrackId(const QModelIndex& index) const {

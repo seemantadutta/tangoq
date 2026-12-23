@@ -236,6 +236,8 @@ TrackPointer BrowseTableModel::getTrackByRef(const TrackRef& trackRef) const {
     // them edit the tracks in a way that persists across sessions
     // and we didn't want to edit the files on disk by default
     // unless the user opts in to that.
+    // TangoQ: selecting a file or opening its menu uses findTrack() instead,
+    // which does not add it.
     return m_pTrackCollectionManager->getOrAddTrack(trackRef);
 }
 
@@ -246,6 +248,16 @@ QString BrowseTableModel::getTrackLocation(const QModelIndex& index) const {
     QString nativeLocation = data(index2).toString();
     QString location = QDir::fromNativeSeparators(nativeLocation);
     return location;
+}
+
+TrackPointer BrowseTableModel::findTrack(const QModelIndex& index) const {
+    const TrackId trackId = findTrackId(index);
+    return trackId.isValid() ? m_pTrackCollectionManager->getTrackById(trackId)
+                             : TrackPointer();
+}
+
+TrackId BrowseTableModel::findTrackId(const QModelIndex& index) const {
+    return m_pTrackCollectionManager->findTrackIdByLocation(getTrackLocation(index));
 }
 
 TrackId BrowseTableModel::getTrackId(const QModelIndex& index) const {
