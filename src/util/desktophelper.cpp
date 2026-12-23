@@ -1,16 +1,16 @@
 #include "util/desktophelper.h"
 
-#include <QtDebug>
-#include <QString>
 #include <QDesktopServices>
 #include <QDir>
-#include <QUrl>
+#include <QFileInfo>
 #include <QProcess>
+#include <QString>
+#include <QUrl>
+#include <QtDebug>
 
 #ifdef Q_OS_LINUX
 #include <QDBusConnection>
 #include <QDBusMessage>
-#include <QFileInfo>
 #endif
 
 namespace {
@@ -174,6 +174,23 @@ void DesktopHelper::openInFileBrowser(const QStringList& paths) {
             openedDirs.insert(dirPath);
         }
     }
+}
+
+bool DesktopHelper::openFolder(const QString& path) {
+    if (path.isEmpty() || !QFileInfo(path).isDir()) {
+        return false;
+    }
+    if (!isPlainFolder(path)) {
+        // Without the trailing slash, so that its parent folder is found.
+        openInFileBrowser({QDir(path).absolutePath()});
+        return true;
+    }
+    return openUrl(QUrl::fromLocalFile(path));
+}
+
+bool DesktopHelper::isPlainFolder(const QString& path) {
+    // Always false on other systems than macOS and iOS.
+    return !QFileInfo(QDir(path).absolutePath()).isBundle();
 }
 
 bool DesktopHelper::openUrl(const QUrl& url) {

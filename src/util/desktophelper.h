@@ -14,6 +14,15 @@ public:
    static void openInFileBrowser(const QStringList& paths);
 
    static bool openUrl(const QUrl& url);
+
+   /// Opens the folder itself in Finder, Explorer or the file manager, unlike
+   /// openInFileBrowser(), which selects it in its parent folder. Returns
+   /// false if the folder does not exist or cannot be opened.
+   static bool openFolder(const QString& path);
+
+   /// Whether opening this path shows a folder. On macOS an app is a folder,
+   /// too, but opening it would start the app.
+   static bool isPlainFolder(const QString& path);
 };
 
 } // namespace mixxx

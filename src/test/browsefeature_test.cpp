@@ -2,11 +2,14 @@
 
 #include <gtest/gtest.h>
 
+#include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
+#include <QUrl>
 
 #include "test/mixxxtest.h"
+#include "util/desktophelper.h"
 
 // The Computer view shows playlist files as leaves in its folder tree, so
 // they can be imported as playlists. The track list beside it stays tracks
@@ -54,3 +57,53 @@ TEST_F(BrowseFeaturePlaylistFilesTest, TellsAPlaylistNodeFromAFolder) {
 }
 
 } // namespace
+
+/// Receives the folders that would open in Finder or Explorer.
+class OpenFolderTest : public QObject, public testing::Test {
+    Q_OBJECT
+  public slots:
+    void open(const QUrl& url) {
+        m_opened.append(url);
+    }
+
+  protected:
+    void SetUp() override {
+        ASSERT_TRUE(m_dir.isValid());
+        QDesktopServices::setUrlHandler(QStringLiteral("file"), this, "open");
+    }
+    void TearDown() override {
+        QDesktopServices::unsetUrlHandler(QStringLiteral("file"));
+    }
+
+    /// A new folder. Paths in the folder tree end with a slash.
+    QString makeFolder(const QString& name) {
+        EXPECT_TRUE(QDir(m_dir.path()).mkpath(name));
+        return m_dir.filePath(name) + QLatin1Char('/');
+    }
+
+    QTemporaryDir m_dir;
+    QList<QUrl> m_opened;
+};
+
+TEST_F(OpenFolderTest, OpensTheFolderItselfNotItsParent) {
+    const QString folder = makeFolder(QStringLiteral("Di Sarli/1940 #1 & 50% ñandú"));
+    EXPECT_TRUE(mixxx::DesktopHelper::openFolder(folder));
+    ASSERT_EQ(1, m_opened.size());
+    EXPECT_EQ(QDir(folder), QDir(m_opened.first().toLocalFile()));
+}
+
+TEST_F(OpenFolderTest, AMissingFolderOpensNothing) {
+    // For example a Quick Link to a disk that is not connected.
+    EXPECT_FALSE(mixxx::DesktopHelper::openFolder(m_dir.filePath(QStringLiteral("gone/"))));
+    EXPECT_FALSE(mixxx::DesktopHelper::openFolder(QString()));
+    EXPECT_TRUE(m_opened.isEmpty());
+}
+
+TEST_F(OpenFolderTest, AnAppIsNotOpenedAsAFolder) {
+    EXPECT_TRUE(mixxx::DesktopHelper::isPlainFolder(makeFolder(QStringLiteral("Music"))));
+#ifdef Q_OS_MACOS
+    EXPECT_FALSE(mixxx::DesktopHelper::isPlainFolder(makeFolder(QStringLiteral("Player.app"))));
+#endif
+}
+
+#include "browsefeature_test.moc"
