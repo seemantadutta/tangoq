@@ -807,6 +807,18 @@ bool TandaQueueModel::canMoveVisibleRow(int proxyRow) const {
     return sourceRow < 0 || !m_pProcessor || m_pProcessor->canMoveQueueRow(sourceRow);
 }
 
+bool TandaQueueModel::canMoveTanda(const QUuid& id) const {
+    const TandaSpan* pSpan = m_pState->spanById(id);
+    if (!pSpan || isSearchedPlaylist()) {
+        return false;
+    }
+    const QList<int> sourceRows = sourceRowsOf(*pSpan);
+    return !m_pProcessor ||
+            std::all_of(sourceRows.cbegin(), sourceRows.cend(), [this](int sourceRow) {
+                return m_pProcessor->canMoveQueueRow(sourceRow);
+            });
+}
+
 void TandaQueueModel::moveTrack(
         const QModelIndex& sourceIndex, const QModelIndex& destIndex) {
     if (isSearchedPlaylist()) {

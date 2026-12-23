@@ -3932,6 +3932,18 @@ TEST_F(PlayingRowTest, ACollapsedTandaMarksItsHeader) {
     EXPECT_EQ((QList<int>{0, 1}), markedRows());
 }
 
+TEST_F(PlayingRowTest, TheTandaOfThePlayingTrackStays) {
+    play(QStringLiteral("ABCD"));
+    const QUuid playing = m_pState->classify({1, 2}, TandaType::Tango);
+    const QUuid next = m_pState->classify({3, 4}, TandaType::Vals);
+    // Also collapsed, when its tracks have no rows.
+    EXPECT_FALSE(m_pView->canMoveTanda(playing));
+    EXPECT_TRUE(m_pView->canMoveTanda(next));
+    ASSERT_TRUE(m_pState->setCollapsed(playing, false));
+    EXPECT_FALSE(m_pView->canMoveTanda(playing));
+    EXPECT_FALSE(m_pView->canMoveTanda(QUuid::createUuid()));
+}
+
 // The look of the playing row: a dark red band, a red bar, and larger bold text.
 class PlayingRowLookTest : public PlayingRowTest {
   protected:

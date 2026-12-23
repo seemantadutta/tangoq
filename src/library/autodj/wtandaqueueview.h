@@ -55,6 +55,13 @@ class WTandaQueueView final : public WTandaView {
     /// Where a tanda of this list starts after it is dropped at this point, or
     /// -1 when there is no such tanda.
     int destinationAnchorForDrop(const QPoint& position, const QUuid& id) const;
+    bool staysInPlace(const QList<int>& rows, int destRow) const override;
+    /// The main queue and the docked queue show the same list.
+    bool showsSameList(const QObject* pView) const override;
+    /// The row that the drop line is above when this tanda of this list is
+    /// dropped at this point, or a tanda of another list without an id. -1 when
+    /// the drop changes nothing.
+    int tandaDropLineRow(const QPoint& position, const QUuid& id) const;
 
     bool isAnimationTimerActive() const {
         return m_animationTimer.isActive();
@@ -70,6 +77,7 @@ class WTandaQueueView final : public WTandaView {
     void dragMoveEvent(QDragMoveEvent* pEvent) override;
     void dragLeaveEvent(QDragLeaveEvent* pEvent) override;
     void dropEvent(QDropEvent* pEvent) override;
+    int dropLineRowAt(const QPoint& position) const override;
     // Drag-and-drop and the keyboard both move tracks through here. A move
     // that includes the playing track is refused as a whole.
     void moveRows(QList<int> selectedRows, int destRow) override;
@@ -125,6 +133,8 @@ class WTandaQueueView final : public WTandaView {
     /// stands for its tanda's first track, and past the last row is the
     /// list's size + 1. -1 when there is no list.
     int dropPosition(const QPoint& position) const;
+    /// As dropPosition(), for a drop above this row.
+    int positionAboveRow(int row) const;
     /// Where a tanda dropped at this point lands: as dropPosition(), but after
     /// a tanda, never inside it.
     int tandaDropPosition(const QPoint& position) const;
@@ -157,6 +167,9 @@ class WTandaQueueView final : public WTandaView {
     PlayingRowStyle* const m_pPlayingRowStyle;
     // While something is dragged over the queue, nothing is dimmed.
     bool m_dragOver{false};
+    // Whether tandas are dragged over the queue, and which one of its own.
+    bool m_dragsTandas{false};
+    QUuid m_draggedTandaId;
     QTimer m_animationTimer;
     bool m_animating{false};
     QTimer m_pauseBlinkTimer;
