@@ -63,6 +63,8 @@ class TrackDAO : public QObject, public virtual DAO, public virtual GlobalTrackC
     // Returns a set of all track locations in the library.
     QSet<QString> getAllTrackLocations() const;
     QString getTrackLocation(TrackId trackId) const;
+    /// The locations of these tracks, in one query. Unknown tracks are left out.
+    QSet<QString> getTrackLocations(const QSet<TrackId>& trackIds) const;
 
     // Only used by friend class LibraryScanner, but public for testing!
     bool detectMovedTracks(

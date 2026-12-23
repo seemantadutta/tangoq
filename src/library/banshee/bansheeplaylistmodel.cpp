@@ -69,6 +69,7 @@ BansheePlaylistModel::BansheePlaylistModel(QObject* pParent, TrackCollectionMana
           m_pConnection(pConnection),
           m_playlistId(kInvalidPlaylistId) {
     m_tempTableName = BANSHEE_TABLE + QString::number(sTableNumber.fetchAndAddAcquire(1));
+    enableExternalCortinaMarks();
 }
 
 BansheePlaylistModel::~BansheePlaylistModel() {

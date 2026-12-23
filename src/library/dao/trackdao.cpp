@@ -314,6 +314,31 @@ QString TrackDAO::getTrackLocation(TrackId trackId) const {
     return trackLocation;
 }
 
+QSet<QString> TrackDAO::getTrackLocations(const QSet<TrackId>& trackIds) const {
+    QSet<QString> locations;
+    if (trackIds.isEmpty()) {
+        return locations;
+    }
+    QStringList ids;
+    ids.reserve(trackIds.size());
+    for (const TrackId& trackId : trackIds) {
+        ids.append(trackId.toString());
+    }
+    QSqlQuery query(m_database);
+    if (!query.exec(QStringLiteral(
+                "SELECT track_locations.location FROM track_locations "
+                "INNER JOIN library ON library.location = track_locations.id "
+                "WHERE library.id IN (%1)")
+                        .arg(ids.join(QChar(','))))) {
+        LOG_FAILED_QUERY(query);
+        return locations;
+    }
+    while (query.next()) {
+        locations.insert(query.value(0).toString());
+    }
+    return locations;
+}
+
 bool TrackDAO::saveTrack(Track* pTrack) const {
     VERIFY_OR_DEBUG_ASSERT(pTrack) {
         return false;

@@ -1,6 +1,7 @@
 #include "library/basetracktablemodel.h"
 
 #include <QBuffer>
+#include <QDir>
 #include <QGuiApplication>
 #include <QMimeData>
 #include <QScreen>
@@ -615,6 +616,44 @@ void BaseTrackTableModel::enableLibraryCortinaMarks() {
         return;
     }
     m_showLibraryCortinaMarks = true;
+    repaintOnCortinaChange();
+}
+
+void BaseTrackTableModel::enableExternalCortinaMarks() {
+    if (m_showExternalCortinaMarks) {
+        return;
+    }
+    m_showExternalCortinaMarks = true;
+    // Loading the list again also picks up files that moved in the library.
+    const auto invalidate = [this]() {
+        m_cortinaLocationsDirty = true;
+    };
+    connect(this, &QAbstractItemModel::rowsInserted, this, invalidate);
+    connect(this, &QAbstractItemModel::modelReset, this, invalidate);
+    // Before the repaint, which reads the locations.
+    connect(&CortinaRegistry::instance(),
+            &CortinaRegistry::cortinaMarksChanged,
+            this,
+            invalidate);
+    repaintOnCortinaChange();
+}
+
+bool BaseTrackTableModel::isCortina(const QModelIndex& index, TrackId trackId) const {
+    const CortinaRegistry& registry = CortinaRegistry::instance();
+    if (!m_showExternalCortinaMarks) {
+        return registry.contains(trackId);
+    }
+    if (m_cortinaLocationsDirty) {
+        m_cortinaLocations = m_pTrackCollectionManager->internalCollection()
+                                     ->getTrackDAO()
+                                     .getTrackLocations(registry.trackIds());
+        m_cortinaLocationsDirty = false;
+    }
+    return !m_cortinaLocations.isEmpty() &&
+            m_cortinaLocations.contains(QDir::fromNativeSeparators(getTrackLocation(index)));
+}
+
+void BaseTrackTableModel::repaintOnCortinaChange() {
     connect(&CortinaRegistry::instance(),
             &CortinaRegistry::cortinaMarksChanged,
             this,
@@ -862,16 +901,18 @@ QVariant BaseTrackTableModel::data(
         // Order is deliberate - the red of the playing row (TandaQueueModel) wins
         // over both, and blue wins over amber, so a repeated cortina still reads as a
         // cortina rather than as a mistake.
-        if (m_showCortinaMarks || m_showPlaylistMarks || m_showLibraryCortinaMarks) {
+        if (m_showCortinaMarks || m_showPlaylistMarks ||
+                m_showLibraryCortinaMarks || m_showExternalCortinaMarks) {
             const TrackId trackId(rawSiblingValue(
                     index, ColumnCache::COLUMN_LIBRARYTABLE_ID));
-            if (CortinaRegistry::instance().contains(trackId)) {
+            if (isCortina(index, trackId)) {
                 return QVariant::fromValue(QColor(0x33, 0x88, 0xff));
             }
             if (m_showCortinaMarks && isPerformanceRow(index.row())) {
                 return QVariant::fromValue(QColor(0x44, 0xcc, 0x88));
             }
-            if (!m_showLibraryCortinaMarks && duplicateTrackIds().contains(trackId)) {
+            if ((m_showCortinaMarks || m_showPlaylistMarks) &&
+                    duplicateTrackIds().contains(trackId)) {
                 return QVariant::fromValue(QColor(0xff, 0xaa, 0x33));
             }
         }
@@ -943,18 +984,20 @@ QVariant BaseTrackTableModel::data(
 
     // The queue and playlists flag duplicate tracks. Only the queue uses
     // performance marks, start times, pauses and custom display names. The
-    // library and crates show cortinas only.
+    // library, crates and external lists show cortinas only.
     if (role == Qt::DisplayRole &&
-            (m_showPlaylistMarks || m_showCortinaMarks || m_showLibraryCortinaMarks) &&
+            (m_showPlaylistMarks || m_showCortinaMarks ||
+                    m_showLibraryCortinaMarks || m_showExternalCortinaMarks) &&
             mapColumn(index.column()) == ColumnCache::COLUMN_LIBRARYTABLE_TITLE) {
         const TrackId trackId(rawSiblingValue(
                 index, ColumnCache::COLUMN_LIBRARYTABLE_ID));
         QStringList marks;
-        if (CortinaRegistry::instance().contains(trackId)) {
+        if (isCortina(index, trackId)) {
             marks << QStringLiteral("CORTINA");
         } else if (m_showCortinaMarks && isPerformanceRow(index.row())) {
             marks << QStringLiteral("PERFORMANCE");
-        } else if (!m_showLibraryCortinaMarks && duplicateTrackIds().contains(trackId)) {
+        } else if ((m_showCortinaMarks || m_showPlaylistMarks) &&
+                duplicateTrackIds().contains(trackId)) {
             marks << QStringLiteral("DUPLICATE");
         }
         QString title;

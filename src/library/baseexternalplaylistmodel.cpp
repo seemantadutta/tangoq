@@ -27,6 +27,7 @@ BaseExternalPlaylistModel::BaseExternalPlaylistModel(QObject* parent,
           m_playlistTracksTable(playlistTracksTable),
           m_trackSource(trackSource),
           m_currentPlaylistId(kInvalidPlaylistId) {
+    enableExternalCortinaMarks();
 }
 
 BaseExternalPlaylistModel::~BaseExternalPlaylistModel() {
