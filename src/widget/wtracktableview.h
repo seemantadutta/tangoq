@@ -1,7 +1,10 @@
 #pragma once
 
 #include <QAbstractItemModel>
+#include <QPointer>
 #include <QSortFilterProxyModel>
+#include <QTimer>
+#include <optional>
 
 #include "control/controlproxy.h"
 #include "control/pollingcontrolproxy.h"
@@ -75,6 +78,21 @@ class WTrackTableView : public WLibraryTableView {
     /// edge between two rows, also beside the columns. The number of rows when
     /// it lands at the end.
     int dropRowAt(const QPoint& position) const;
+    /// The row that the drop line is above while something is dragged over the
+    /// list. The number of rows when it is at the end, -1 when there is none.
+    int dropLineRow() const;
+    /// Whether moving these rows above that one leaves the order as it is.
+    virtual bool staysInPlace(const QList<int>& rows, int destRow) const;
+    /// Whether this is a track list that shows the same list as this one, or
+    /// this one itself. A drag between the two moves tracks instead of adding
+    /// them again.
+    virtual bool showsSameList(const QObject* pView) const;
+    /// Moves the selected tracks of a view that shows the same list to where a
+    /// drop at this point lands.
+    void moveSelectedTracksFrom(WTrackTableView* pView, const QPoint& position);
+    /// Which way the list scrolls while something is dragged at this point:
+    /// -1 is up, 1 is down and 0 is not at all.
+    int dragScrollDirection(const QPoint& position) const;
     void moveSelectedTracks(QKeyEvent* event);
     void selectTracksById(const QList<TrackId>& tracks, int prevColumn);
     void selectTracksByPosition(const QList<int>& positions, int prevColum);
@@ -168,6 +186,19 @@ class WTrackTableView : public WLibraryTableView {
     void dragMoveEvent(QDragMoveEvent * event) override;
     void dragEnterEvent(QDragEnterEvent * event) override;
     void dropEvent(QDropEvent * event) override;
+    void dragLeaveEvent(QDragLeaveEvent* pEvent) override;
+    bool viewportEvent(QEvent* pEvent) override;
+
+    /// Shows where a drop at this point lands.
+    void showDropLine(const QPoint& position);
+    void hideDropLine();
+    /// As dropLineRow(), for tracks dropped at this point. Lists where a drop
+    /// has no place of its own, such as crates, have no line.
+    virtual int dropLineRowAt(const QPoint& position) const;
+    // Returns the list of selected row numbers, or an empty list if none are selected.
+    QList<int> getSelectedRowNumbers() const;
+    /// The view with the dragged tracks when they come from this list.
+    QPointer<const WTrackTableView> m_pOwnTracksView;
 
     // Removes or hides the selected rows through the shared confirmation dialog.
     // Protected so specialized views (e.g. the tanda queue) remove grouped rows
@@ -196,13 +227,13 @@ class WTrackTableView : public WLibraryTableView {
     void updateSelectionStyle();
     bool isOutlined(int row) const;
     void paintSelectionOutlines();
+    void paintDropLine();
+    void scrollWhileDragging();
     void selectionChanged(const QItemSelection &selected,
                           const QItemSelection &deselected) override;
 
     // Returns the list of selected row indices, or an empty list if none are selected.
     QModelIndexList getSelectedRows() const;
-    // Returns the list of selected row numbers, or an empty list if none are selected.
-    QList<int> getSelectedRowNumbers() const;
 
     // Returns the current TrackModel, or returns NULL if none is set.
     TrackModel* getTrackModel() const;
@@ -219,6 +250,10 @@ class WTrackTableView : public WLibraryTableView {
     SelectionStyle* const m_pSelectionStyle;
     OutlinedRowDelegate* const m_pOutlinedRowDelegate;
     bool m_paintingRows{false};
+    // Where the pointer is, not the line: the rows can scroll under it.
+    std::optional<QPoint> m_dropPoint;
+    QTimer m_dragScrollTimer;
+    int m_dragScrollTicks{0};
 
     const double m_backgroundColorOpacity;
     QColor m_focusBorderColor;

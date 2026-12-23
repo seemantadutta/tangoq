@@ -42,6 +42,12 @@ namespace {
 
 constexpr QColor kOutlineColor(0xf0, 0xf0, 0xf0);
 constexpr int kOutlineWidth = 2;
+constexpr int kDropLineWidth = 4;
+// The area at the top and the bottom that scrolls the list during a drag.
+constexpr int kMinDragScrollArea = 48;
+constexpr int kDragScrollMillis = 71;
+// One row takes this many steps, which is about 5 rows per second.
+constexpr int kDragScrollSteps = 3;
 
 // ConfigValue key for QTable vertical scrollbar position
 const ConfigKey kVScrollBarPosConfigKey{
@@ -91,6 +97,14 @@ WTrackTableView::WTrackTableView(QWidget* pParent,
             &WTrackTableView::scrollValueChanged,
             this,
             &WTrackTableView::slotScrollValueChanged);
+
+    // Qt scrolls only within a few pixels of the edges, and ever faster.
+    setAutoScrollMargin(0);
+    m_dragScrollTimer.setInterval(kDragScrollMillis);
+    connect(&m_dragScrollTimer,
+            &QTimer::timeout,
+            this,
+            &WTrackTableView::scrollWhileDragging);
 
     connect(m_pSelectionStyle,
             &SelectionStyle::changed,
@@ -210,6 +224,10 @@ void WTrackTableView::enableCachedOnly() {
 }
 
 void WTrackTableView::slotScrollValueChanged(int /*unused*/) {
+    if (m_dropPoint) {
+        // Scrolling moves what is painted, but the line stays at the pointer.
+        viewport()->update();
+    }
     enableCachedOnly();
 }
 
@@ -445,7 +463,9 @@ void WTrackTableView::loadTrackModel(QAbstractItemModel* pNewModel, bool restore
 
     if (pNewTrackModel->hasCapabilities(TrackModel::Capability::ReceiveDrops)) {
         setDragDropMode(QAbstractItemView::DragDrop);
-        setDropIndicatorShown(true);
+        // showDropLine() shows where a drop lands. The line of Qt is thin, dark
+        // and as wide as one cell.
+        setDropIndicatorShown(false);
         setAcceptDrops(true);
         //viewport()->setAcceptDrops(true);
     }
@@ -862,7 +882,7 @@ void WTrackTableView::dragEnterEvent(QDragEnterEvent * event) {
         return;
     }
     //qDebug() << "dragEnterEvent" << event->mimeData()->formats();
-    if (event->source() == this) {
+    if (showsSameList(event->source())) {
         if (pTrackModel->hasCapabilities(TrackModel::Capability::Reorder)) {
             event->acceptProposedAction();
         }
@@ -872,7 +892,7 @@ void WTrackTableView::dragEnterEvent(QDragEnterEvent * event) {
                     // drags with that identifier, and dragEnterAccept() rejects
                     // anything carrying its own identifier. That guard is meant
                     // to stop a view being dropped onto itself, which the
-                    // event->source() == this branch above already handles - so
+                    // showsSameList() branch above already handles - so
                     // here it only blocked dragging between two track tables,
                     // e.g. from the library onto the Auto DJ queue panel.
                     QString(),
@@ -888,14 +908,22 @@ void WTrackTableView::dragEnterEvent(QDragEnterEvent * event) {
 void WTrackTableView::dragMoveEvent(QDragMoveEvent * event) {
     auto* pTrackModel = getTrackModel();
     if (!pTrackModel || pTrackModel->isLocked() || !event->mimeData()->hasUrls()) {
+        hideDropLine();
         event->ignore();
         return;
     }
-    // Needed to allow auto-scrolling
     WLibraryTableView::dragMoveEvent(event);
+    const bool sameList = showsSameList(event->source());
+    m_pOwnTracksView = sameList ? qobject_cast<const WTrackTableView*>(event->source())
+                                : nullptr;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    showDropLine(event->position().toPoint());
+#else
+    showDropLine(event->pos());
+#endif
 
     //qDebug() << "dragMoveEvent" << event->mimeData()->formats();
-    if (event->source() == this) {
+    if (sameList) {
         if (pTrackModel->hasCapabilities(TrackModel::Capability::Reorder)) {
             event->acceptProposedAction();
         } else {
@@ -904,6 +932,134 @@ void WTrackTableView::dragMoveEvent(QDragMoveEvent * event) {
     } else {
         event->acceptProposedAction();
     }
+}
+
+void WTrackTableView::dragLeaveEvent(QDragLeaveEvent* pEvent) {
+    hideDropLine();
+    WLibraryTableView::dragLeaveEvent(pEvent);
+}
+
+void WTrackTableView::showDropLine(const QPoint& position) {
+    m_dropPoint = position;
+    viewport()->update();
+    if (dragScrollDirection(position) == 0) {
+        m_dragScrollTimer.stop();
+    } else if (!m_dragScrollTimer.isActive()) {
+        m_dragScrollTicks = 0;
+        m_dragScrollTimer.start();
+    }
+}
+
+int WTrackTableView::dragScrollDirection(const QPoint& position) const {
+    const int height = viewport()->height();
+    const int area = std::min(
+            std::max(kMinDragScrollArea, verticalHeader()->defaultSectionSize() * 3 / 2),
+            height / 4);
+    if (position.y() < area) {
+        return -1;
+    }
+    return position.y() >= height - area ? 1 : 0;
+}
+
+void WTrackTableView::scrollWhileDragging() {
+    const int direction = m_dropPoint ? dragScrollDirection(*m_dropPoint) : 0;
+    if (direction == 0) {
+        m_dragScrollTimer.stop();
+        return;
+    }
+    int step = 1;
+    if (verticalScrollMode() == QAbstractItemView::ScrollPerPixel) {
+        step = std::max(1, verticalHeader()->defaultSectionSize() / kDragScrollSteps);
+    } else if (++m_dragScrollTicks % kDragScrollSteps != 0) {
+        return;
+    }
+    QScrollBar* pScrollBar = verticalScrollBar();
+    pScrollBar->setValue(pScrollBar->value() + direction * step);
+}
+
+void WTrackTableView::hideDropLine() {
+    m_dragScrollTimer.stop();
+    if (m_dropPoint) {
+        m_dropPoint.reset();
+        viewport()->update();
+    }
+}
+
+int WTrackTableView::dropLineRow() const {
+    return model() && m_dropPoint ? dropLineRowAt(*m_dropPoint) : -1;
+}
+
+int WTrackTableView::dropLineRowAt(const QPoint& position) const {
+    const TrackModel* pTrackModel = getTrackModel();
+    if (!pTrackModel || !pTrackModel->hasCapabilities(TrackModel::Capability::Reorder)) {
+        return -1;
+    }
+    const int row = dropRowAt(position);
+    return m_pOwnTracksView &&
+                    staysInPlace(m_pOwnTracksView->getSelectedRowNumbers(), row)
+            ? -1
+            : row;
+}
+
+bool WTrackTableView::showsSameList(const QObject* pView) const {
+    return pView == this;
+}
+
+void WTrackTableView::moveSelectedTracksFrom(
+        WTrackTableView* pView, const QPoint& position) {
+    // Save a list of rows (just plain ints) so we don't get screwed over
+    // when the QModelIndexes all become invalid (eg. after moveTrack()
+    // or addTrack())
+    const QList<int> selectedRows = pView->getSelectedRowNumbers();
+    const int destRow = dropRowAt(position);
+    if (selectedRows.isEmpty() || staysInPlace(selectedRows, destRow)) {
+        return;
+    }
+    if (pView != this) {
+        // The moved tracks are selected here. There, the selection would stay
+        // on the old rows, which now hold other tracks.
+        pView->clearSelection();
+        clearSelection();
+    }
+    moveRows(selectedRows, destRow);
+}
+
+bool WTrackTableView::staysInPlace(const QList<int>& rows, int destRow) const {
+    if (rows.isEmpty()) {
+        return true;
+    }
+    const auto [first, last] = std::minmax_element(rows.cbegin(), rows.cend());
+    // Without gaps, and dropped on itself or at its edges.
+    return *last - *first + 1 == rows.size() && destRow >= *first && destRow <= *last + 1;
+}
+
+bool WTrackTableView::viewportEvent(QEvent* pEvent) {
+    const bool handled = WLibraryTableView::viewportEvent(pEvent);
+    // After everything that a specialized view paints.
+    if (pEvent->type() == QEvent::Paint) {
+        paintDropLine();
+    }
+    return handled;
+}
+
+void WTrackTableView::paintDropLine() {
+    const int row = dropLineRow();
+    if (row < 0) {
+        return;
+    }
+    const int rows = model()->rowCount();
+    int y = 0;
+    if (row < rows) {
+        y = rowViewportPosition(row);
+    } else if (rows > 0) {
+        y = rowViewportPosition(rows - 1) + rowHeight(rows - 1);
+    }
+    // On the edge between the rows, but whole at the top and the bottom.
+    y = std::clamp(y - kDropLineWidth / 2,
+            0,
+            std::max(0, viewport()->height() - kDropLineWidth));
+    QPainter painter(viewport());
+    painter.fillRect(0, y, viewport()->width(), kDropLineWidth, kOutlineColor);
 }
 
 int WTrackTableView::dropRowAt(const QPoint& position) const {
@@ -917,6 +1073,7 @@ int WTrackTableView::dropRowAt(const QPoint& position) const {
 
 // Drag-and-drop "drop" event. Occurs when something is dropped onto the track table view
 void WTrackTableView::dropEvent(QDropEvent * event) {
+    hideDropLine();
     TrackModel* pTrackModel = getTrackModel();
     // We only do things to the TrackModel in this method so if we don't have
     // one we should just bail.
@@ -951,8 +1108,8 @@ void WTrackTableView::dropEvent(QDropEvent * event) {
 
     //qDebug() << "destIndex.row() is" << destIndex.row();
 
-    // Drag and drop within this widget (track reordering)
-    if (event->source() == this &&
+    // Drag and drop within this list (track reordering)
+    if (showsSameList(event->source()) &&
             pTrackModel->hasCapabilities(TrackModel::Capability::Reorder)) {
         // Note the above code hides an ambiguous case when a
         // playlist is empty. For that reason, we can't factor that
@@ -960,15 +1117,11 @@ void WTrackTableView::dropEvent(QDropEvent * event) {
         // and external drag-and-drop. With internal reordering,
         // you can't have an empty playlist. :)
 
-        // Save a list of rows (just plain ints) so we don't get screwed over
-        // when the QModelIndexes all become invalid (eg. after moveTrack()
-        // or addTrack())
-        QList<int> selectedRows = getSelectedRowNumbers();
-        if (selectedRows.isEmpty()) {
+        auto* pView = qobject_cast<WTrackTableView*>(event->source());
+        if (!pView || pView->getSelectedRowNumbers().isEmpty()) {
             return;
         }
-
-        moveRows(selectedRows, destIndex.row());
+        moveSelectedTracksFrom(pView, position);
     } else { // Drag and drop inside Mixxx is only for few rows, bulks happen here
         // Reset the selected tracks (if you had any tracks highlighted, it
         // clears them)
@@ -1154,6 +1307,9 @@ void WTrackTableView::moveRows(QList<int> selectedRowsIn, int destRow) {
     // An invalid destination row means we're supposed to move the selection to the end.
     // Happens when we drop tracks into the void below the last track.
     destRow = destRow < 0 ? model()->rowCount() : destRow;
+    if (staysInPlace(selectedRows, destRow)) {
+        return;
+    }
     // Required for refocusing the correct column and restoring the selection
     // after we moved. Use 0 if the index is invalid for some reason.
     int idxCol = std::max(0, currentIndex().column());

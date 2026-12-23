@@ -15,8 +15,10 @@
 #include <QDropEvent>
 #include <QHeaderView>
 #include <QMimeData>
+#include <QScrollBar>
 #include <QSignalSpy>
 #include <QSqlQuery>
+#include <QTest>
 
 #include "control/controlobject.h"
 #include "control/controlpotmeter.h"
@@ -1350,10 +1352,27 @@ class DropTest : public PlaylistTandaEditorTest {
         QApplication::sendEvent(m_pView->viewport(), &event);
         EXPECT_TRUE(event.isAccepted());
     }
+    void move(const QMimeData& mimeData, const QPoint& point) {
+        QDragMoveEvent event(
+                point, Qt::CopyAction, &mimeData, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(m_pView->viewport(), &event);
+    }
     void drop(const QMimeData& mimeData, const QPoint& point) {
         QDropEvent event(
                 point, Qt::CopyAction, &mimeData, Qt::LeftButton, Qt::NoModifier);
         QApplication::sendEvent(m_pView->viewport(), &event);
+    }
+
+    // Whether a light line goes all the way across at this height.
+    bool lineAt(int y) const {
+        const QImage image = m_pView->viewport()->grab().toImage();
+        const int imageY = static_cast<int>(y * image.devicePixelRatio());
+        for (int x = 0; x < image.width(); ++x) {
+            if (image.pixelColor(x, imageY) != QColor(0xf0, 0xf0, 0xf0)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     void setTrack(QMimeData* pMimeData, TrackId trackId) {
@@ -1448,6 +1467,109 @@ TEST_F(DropTest, ATrackDroppedRightOfTheColumnsLandsAtTheRow) {
     EXPECT_EQ(QVector<TrackId>({m_a, m_d, m_b, m_c}), tracks());
 }
 
+TEST_F(DropTest, TheLineShowsWhereATrackLands) {
+    showPlaylist({m_a, m_b, m_c});
+    QMimeData mimeData;
+    setTrack(&mimeData, m_d);
+    enter(mimeData, upperHalf(0));
+    EXPECT_EQ(-1, m_pView->dropLineRow());
+
+    move(mimeData, upperHalf(0));
+    EXPECT_EQ(0, m_pView->dropLineRow());
+    EXPECT_TRUE(lineAt(1)) << "whole at the top";
+    move(mimeData, belowTheLastRow());
+    EXPECT_EQ(3, m_pView->dropLineRow());
+    EXPECT_TRUE(lineAt(m_pView->rowViewportPosition(2) + m_pView->rowHeight(2)));
+    // The same edge from both sides.
+    move(mimeData, lowerHalf(0));
+    EXPECT_EQ(1, m_pView->dropLineRow());
+    EXPECT_TRUE(lineAt(m_pView->rowViewportPosition(1)));
+    move(mimeData, upperHalf(1));
+    EXPECT_EQ(1, m_pView->dropLineRow());
+
+    drop(mimeData, upperHalf(1));
+    EXPECT_EQ(-1, m_pView->dropLineRow());
+    // The new track is selected, and its outline has the color of the line.
+    m_pView->clearSelection();
+    EXPECT_FALSE(lineAt(m_pView->rowViewportPosition(1)));
+    EXPECT_EQ(QVector<TrackId>({m_a, m_d, m_b, m_c}), tracks());
+}
+
+TEST_F(DropTest, TheLineGoesWhenTheDragLeaves) {
+    showPlaylist({m_a, m_b});
+    QMimeData mimeData;
+    setTrack(&mimeData, m_d);
+    enter(mimeData, upperHalf(1));
+    move(mimeData, upperHalf(1));
+    EXPECT_EQ(1, m_pView->dropLineRow());
+    QDragLeaveEvent leave;
+    QApplication::sendEvent(m_pView->viewport(), &leave);
+    EXPECT_EQ(-1, m_pView->dropLineRow());
+}
+
+TEST_F(DropTest, AnEmptyListShowsTheLineAtTheTop) {
+    showPlaylist({});
+    QMimeData mimeData;
+    setTrack(&mimeData, m_d);
+    enter(mimeData, QPoint(20, 200));
+    move(mimeData, QPoint(20, 200));
+    EXPECT_EQ(0, m_pView->dropLineRow());
+    EXPECT_TRUE(lineAt(1));
+}
+
+TEST_F(DropTest, ATandaFromAnotherListShowsTheLineOutsideOtherTandas) {
+    showPlaylist({m_a, m_b, m_c});
+    makeTanda({1, 2});
+    // Rows: header, a, b, c.
+    TandaEditor::TandaCopy copy;
+    copy.tracks = {m_d};
+    QMimeData mimeData;
+    setTrack(&mimeData, m_d);
+    mimeData.setData(TandaEditor::kTandaMimeType, TandaEditor::encodeTandas({copy}));
+    enter(mimeData, upperHalf(0));
+    move(mimeData, upperHalf(0));
+    EXPECT_EQ(0, m_pView->dropLineRow());
+    move(mimeData, lowerHalf(1));
+    EXPECT_EQ(3, m_pView->dropLineRow()) << "after the tanda, where it lands";
+    drop(mimeData, lowerHalf(1));
+    EXPECT_EQ(-1, m_pView->dropLineRow());
+    EXPECT_EQ(QVector<TrackId>({m_a, m_b, m_d, m_c}), tracks());
+}
+
+TEST_F(DropTest, ATandaOfThisListShowsTheLineWhereItLands) {
+    showPlaylist({m_a, m_b, m_c, m_d, m_a});
+    const QUuid first = makeTanda({1, 2});
+    makeTanda({3, 4});
+    // Rows: header, a, b, header, c, d, a.
+    ASSERT_EQ(7, m_pModel->rowCount());
+    for (const QPoint& point :
+            {upperHalf(0), upperHalf(1), lowerHalf(2), upperHalf(3)}) {
+        EXPECT_EQ(-1, m_pView->tandaDropLineRow(point, first)) << "it stays";
+    }
+    EXPECT_EQ(6, m_pView->tandaDropLineRow(upperHalf(5), first));
+    EXPECT_EQ(6, m_pView->tandaDropLineRow(upperHalf(6), first));
+    EXPECT_EQ(7, m_pView->tandaDropLineRow(belowTheLastRow(), first));
+}
+
+TEST_F(DropTest, TracksThatStayInPlaceShowNoLineAndKeepTheirTanda) {
+    showPlaylist({m_a, m_b, m_c, m_d});
+    const QUuid tanda = makeTanda({1, 2});
+    // Rows: header, a, b, c, d.
+    EXPECT_TRUE(m_pView->staysInPlace({1}, 0)) << "above its own header";
+    EXPECT_TRUE(m_pView->staysInPlace({1}, 1));
+    EXPECT_TRUE(m_pView->staysInPlace({1}, 2));
+    EXPECT_FALSE(m_pView->staysInPlace({1}, 3));
+    EXPECT_FALSE(m_pView->staysInPlace({3}, 0));
+    EXPECT_TRUE(m_pView->staysInPlace({4}, 5)) << "at the end";
+    EXPECT_FALSE(m_pView->staysInPlace({1, 3}, 2)) << "the gap closes";
+
+    // The end of the tanda and the track after it, dropped below themselves.
+    EXPECT_TRUE(m_pView->staysInPlace({2, 3}, 4));
+    static_cast<WTrackTableView*>(m_pView.get())->moveRows({2, 3}, 4);
+    EXPECT_EQ(QVector<TrackId>({m_a, m_b, m_c, m_d}), tracks());
+    EXPECT_NE(nullptr, m_pEditor->tandaState()->spanById(tanda));
+}
+
 // Track numbers alone do not tell a new track from the same one beside it.
 TEST_F(DropTest, ATrackAddedAboveATandaThatStartsWithItKeepsTheTanda) {
     showPlaylist({m_a, m_b, m_c, m_d});
@@ -1522,4 +1644,84 @@ TEST_F(DropTest, TheDragIconStartsAtThePointer) {
 #endif
         EXPECT_EQ(expected, pDrag->hotSpot()) << files;
     }
+}
+
+TEST_F(DropTest, TheMainAndTheDockedQueueMoveTracksBetweenThem) {
+    showPlaylist({m_a, m_b, m_c, m_d});
+    makeTanda({1, 2});
+    // Rows: header, a, b, c, d.
+    TandaQueueModel dockedModel(m_pSource.get(), m_pEditor->tandaState());
+    dockedModel.setEditor(m_pEditor.get());
+    dockedModel.setPlaylistMode(true);
+    WTandaQueueView docked(nullptr, config(), nullptr, 1.0);
+    docked.setModel(&dockedModel);
+    EXPECT_TRUE(m_pView->showsSameList(m_pView.get()));
+    EXPECT_TRUE(m_pView->showsSameList(&docked));
+    EXPECT_TRUE(docked.showsSameList(m_pView.get()));
+    EXPECT_FALSE(m_pView->showsSameList(nullptr)) << "from another program";
+
+    docked.selectRow(4);
+    m_pView->selectRow(1);
+    m_pView->moveSelectedTracksFrom(&docked, upperHalf(0));
+    EXPECT_EQ(QVector<TrackId>({m_d, m_a, m_b, m_c}), tracks()) << "moved, not added";
+    EXPECT_EQ(1, m_pEditor->tandaState()->spans().size());
+    EXPECT_TRUE(docked.selectionModel()->selectedRows().isEmpty());
+    const QModelIndexList selected = m_pView->selectionModel()->selectedRows();
+    ASSERT_EQ(1, selected.size());
+    EXPECT_EQ(0, selected.first().row());
+
+    // Another playlist is another list.
+    PlaylistTableModel otherSource(nullptr, trackCollectionManager(), "playlist_other");
+    TandaQueueModel otherModel(&otherSource, m_pEditor->tandaState());
+    docked.setModel(&otherModel);
+    EXPECT_FALSE(m_pView->showsSameList(&docked));
+}
+
+TEST_F(DropTest, TheListScrollsNearItsEdges) {
+    showPlaylist({m_a, m_b, m_c});
+    const int height = m_pView->viewport()->height();
+    ASSERT_GT(height, 300);
+    EXPECT_EQ(-1, m_pView->dragScrollDirection(QPoint(20, 0)));
+    EXPECT_EQ(-1, m_pView->dragScrollDirection(QPoint(20, 40)));
+    EXPECT_EQ(0, m_pView->dragScrollDirection(QPoint(20, height / 2)));
+    // The same at the bottom.
+    EXPECT_EQ(1, m_pView->dragScrollDirection(QPoint(20, height - 41)));
+    EXPECT_EQ(1, m_pView->dragScrollDirection(QPoint(20, height - 1)));
+    // A short list keeps room for a drop.
+    m_pView->resize(600, 140);
+    EXPECT_EQ(0, m_pView->dragScrollDirection(QPoint(20, m_pView->viewport()->height() / 2)));
+}
+
+TEST_F(DropTest, HoldingADragAtTheBottomScrolls) {
+    QList<TrackId> trackIds;
+    for (int copy = 0; copy < 20; ++copy) {
+        trackIds << m_a << m_b << m_c;
+    }
+    showPlaylist(trackIds);
+    m_pView->resize(600, 300);
+    m_pView->show();
+    QMimeData mimeData;
+    setTrack(&mimeData, m_d);
+    const QPoint bottom(20, m_pView->viewport()->height() - 2);
+    enter(mimeData, bottom);
+    move(mimeData, bottom);
+    const int line = m_pView->dropLineRow();
+    // The pointer does not move.
+    EXPECT_TRUE(QTest::qWaitFor([&] { return m_pView->dropLineRow() > line + 2; }, 2000));
+    drop(mimeData, bottom);
+    const int value = m_pView->verticalScrollBar()->value();
+    QTest::qWait(200);
+    EXPECT_EQ(value, m_pView->verticalScrollBar()->value()) << "the drop ends it";
+}
+
+TEST_F(DropTest, ALockedPlaylistShowsNoLine) {
+    showPlaylist({m_a, m_b});
+    QMimeData mimeData;
+    setTrack(&mimeData, m_d);
+    enter(mimeData, upperHalf(1));
+    move(mimeData, upperHalf(1));
+    EXPECT_EQ(1, m_pView->dropLineRow());
+    ASSERT_TRUE(dao().setPlaylistLocked(m_playlistId, true));
+    move(mimeData, upperHalf(1));
+    EXPECT_EQ(-1, m_pView->dropLineRow());
 }

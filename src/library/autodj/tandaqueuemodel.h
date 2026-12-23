@@ -96,6 +96,8 @@ class TandaQueueModel final : public QAbstractProxyModel, public TrackModel {
     /// Whether the track on this visible row may be moved (see
     /// AutoDJProcessor::canMoveQueueRow). Tanda header rows answer true.
     bool canMoveVisibleRow(int proxyRow) const;
+    /// The same for a whole tanda.
+    bool canMoveTanda(const QUuid& id) const;
     /// The visible row that stands for the playing track: its own row, or the
     /// header of the collapsed tanda it is in. -1 when there is none.
     int playingVisibleRow() const {

@@ -422,7 +422,7 @@ void WTandaQueueView::dragEnterEvent(QDragEnterEvent* pEvent) {
         pEvent->ignore();
         return;
     }
-    if (pEvent->source() == this && canEditTandaPositions() &&
+    if (showsSameList(pEvent->source()) && canEditTandaPositions() &&
             !tandaIdFromMimeData(pEvent->mimeData()).isNull()) {
         pEvent->acceptProposedAction();
         return;
@@ -440,17 +440,27 @@ void WTandaQueueView::dragMoveEvent(QDragMoveEvent* pEvent) {
     // Not in dragEnterEvent(): a refused drag never leaves.
     setDragOver(true);
     if (isSearchedPlaylist()) {
+        hideDropLine();
         pEvent->ignore();
         return;
     }
-    if (pEvent->source() == this && canEditTandaPositions() &&
-            !tandaIdFromMimeData(pEvent->mimeData()).isNull()) {
-        pEvent->acceptProposedAction();
-        return;
-    }
-    if (acceptsTandasFrom(pEvent)) {
-        pEvent->setDropAction(Qt::CopyAction);
-        pEvent->accept();
+    const QUuid ownTandaId = showsSameList(pEvent->source()) && canEditTandaPositions()
+            ? tandaIdFromMimeData(pEvent->mimeData())
+            : QUuid();
+    m_dragsTandas = !ownTandaId.isNull() || acceptsTandasFrom(pEvent);
+    if (m_dragsTandas) {
+        m_draggedTandaId = ownTandaId;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        showDropLine(pEvent->position().toPoint());
+#else
+        showDropLine(pEvent->pos());
+#endif
+        if (ownTandaId.isNull()) {
+            pEvent->setDropAction(Qt::CopyAction);
+            pEvent->accept();
+        } else {
+            pEvent->acceptProposedAction();
+        }
         return;
     }
     WTandaView::dragMoveEvent(pEvent);
@@ -458,6 +468,7 @@ void WTandaQueueView::dragMoveEvent(QDragMoveEvent* pEvent) {
 
 void WTandaQueueView::dropEvent(QDropEvent* pEvent) {
     setDragOver(false);
+    hideDropLine();
     if (isSearchedPlaylist()) {
         pEvent->ignore();
         return;
@@ -481,7 +492,7 @@ void WTandaQueueView::dropEvent(QDropEvent* pEvent) {
         return;
     }
     const QUuid id = tandaIdFromMimeData(pEvent->mimeData());
-    if (pEvent->source() != this || id.isNull()) {
+    if (!showsSameList(pEvent->source()) || id.isNull()) {
         WTandaView::dropEvent(pEvent);
         return;
     }
@@ -961,12 +972,15 @@ int WTandaQueueView::destinationAnchorForDrop(
 }
 
 int WTandaQueueView::dropPosition(const QPoint& position) const {
+    return positionAboveRow(dropRowAt(position));
+}
+
+int WTandaQueueView::positionAboveRow(int row) const {
     TandaQueueModel* pModel = tandaModel();
     const TandaQueueState* pState = tandaState();
-    if (!pModel || !pState) {
+    if (!pModel || !pState || row < 0) {
         return -1;
     }
-    const int row = dropRowAt(position);
     if (row >= pModel->rowCount()) {
         return static_cast<int>(pState->queueSnapshot().size()) + 1;
     }
@@ -987,8 +1001,79 @@ int WTandaQueueView::tandaDropPosition(const QPoint& position) const {
             : dropAt;
 }
 
+int WTandaQueueView::tandaDropLineRow(const QPoint& position, const QUuid& id) const {
+    const TandaQueueModel* pModel = tandaModel();
+    const TandaQueueState* pState = tandaState();
+    const int dropAt = tandaDropPosition(position);
+    if (!pModel || !pState || dropAt <= 0) {
+        return -1;
+    }
+    if (!id.isNull()) {
+        const TandaSpan* pSpan = pState->spanById(id);
+        if (!pSpan || !pModel->canMoveTanda(id) ||
+                destinationAnchorForDrop(position, id) == pSpan->anchorPosition) {
+            return -1;
+        }
+    }
+    // A header comes before the first track of its tanda.
+    const int rows = pModel->rowCount();
+    for (int row = 0; row < rows; ++row) {
+        if (positionAboveRow(row) == dropAt) {
+            return row;
+        }
+    }
+    return rows;
+}
+
+int WTandaQueueView::dropLineRowAt(const QPoint& position) const {
+    if (m_dragsTandas) {
+        return tandaDropLineRow(position, m_draggedTandaId);
+    }
+    const TandaQueueModel* pModel = tandaModel();
+    const auto* pView = qobject_cast<const WTandaQueueView*>(m_pOwnTracksView);
+    if (pModel && pView) {
+        // moveRows() refuses the playing track.
+        const QList<int> rows = pView->getSelectedRowNumbers();
+        for (const int row : rows) {
+            if (!pModel->canMoveVisibleRow(row)) {
+                return -1;
+            }
+        }
+    }
+    return WTandaView::dropLineRowAt(position);
+}
+
+bool WTandaQueueView::showsSameList(const QObject* pView) const {
+    if (pView == this) {
+        return true;
+    }
+    const auto* pOther = qobject_cast<const WTandaQueueView*>(pView);
+    const TandaQueueModel* pModel = tandaModel();
+    const TandaQueueModel* pOtherModel = pOther ? pOther->tandaModel() : nullptr;
+    // The rows are the same too: which tandas are collapsed is shared.
+    return pModel && pOtherModel &&
+            pModel->playlistModel() == pOtherModel->playlistModel() &&
+            pModel->rowCount() == pOtherModel->rowCount();
+}
+
+bool WTandaQueueView::staysInPlace(const QList<int>& rows, int destRow) const {
+    const TandaQueueModel* pModel = tandaModel();
+    if (!pModel || !tandaState()) {
+        return WTandaView::staysInPlace(rows, destRow);
+    }
+    // By place in the list: a header is a row, but not a track.
+    QList<int> positions;
+    for (const int row : rows) {
+        const int sourceRow = pModel->sourceRowForVisibleRow(row);
+        if (sourceRow >= 0) {
+            positions.append(sourceRow + 1);
+        }
+    }
+    return WTandaView::staysInPlace(positions, positionAboveRow(destRow));
+}
+
 bool WTandaQueueView::acceptsTandasFrom(const QDropEvent* pEvent) const {
-    return pEvent->source() != this && pEvent->mimeData() &&
+    return !showsSameList(pEvent->source()) && pEvent->mimeData() &&
             pEvent->mimeData()->hasFormat(TandaEditor::kTandaMimeType) &&
             editor() && !isShownListLocked() && !isSearchedPlaylist();
 }
