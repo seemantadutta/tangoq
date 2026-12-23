@@ -9,6 +9,10 @@
 
 #include <gtest/gtest.h>
 
+#include <QApplication>
+#include <QDropEvent>
+#include <QHeaderView>
+#include <QMimeData>
 #include <QSignalSpy>
 #include <QSqlQuery>
 
@@ -18,6 +22,7 @@
 #include "library/autodj/performanceregistry.h"
 #include "library/autodj/tandaqueuemodel.h"
 #include "library/autodj/tandaqueuestate.h"
+#include "library/autodj/wtandaqueueview.h"
 #include "library/baseexternalplaylistmodel.h"
 #include "library/baseexternaltrackmodel.h"
 #include "library/basetrackcache.h"
@@ -1282,4 +1287,156 @@ TEST_F(ExternalListTest, LookingAtAFileInTheComputerViewDoesNotAddIt) {
     }
     EXPECT_EQ(1, found);
     EXPECT_EQ(before, tracksInLibrary());
+}
+
+// Where a drop lands, in the view that shows playlists and the queue.
+class DropTest : public PlaylistTandaEditorTest {
+  protected:
+    void showPlaylist(const QList<TrackId>& trackIds) {
+        m_playlistId = newPlaylist(QStringLiteral("Drops"), trackIds);
+        m_pSource = std::make_unique<PlaylistTableModel>(
+                nullptr, trackCollectionManager(), "playlist_drops");
+        m_pSource->selectPlaylist(m_playlistId);
+        m_pSource->select();
+        m_pEditor = std::make_unique<PlaylistTandaEditor>(dao(), db());
+        m_pEditor->showPlaylist(m_playlistId);
+        m_pSource->setTandaQueueState(m_pEditor->tandaState());
+        m_pModel = std::make_unique<TandaQueueModel>(
+                m_pSource.get(), m_pEditor->tandaState());
+        m_pModel->setEditor(m_pEditor.get());
+        m_pModel->setPlaylistMode(true);
+        m_pView = std::make_unique<WTandaQueueView>(nullptr, config(), nullptr, 1.0);
+        m_pView->setModel(m_pModel.get());
+        m_pView->setAcceptDrops(true);
+        m_pView->resize(600, 600);
+    }
+
+    void TearDown() override {
+        m_pView.reset();
+        m_pModel.reset();
+        m_pEditor.reset();
+        m_pSource.reset();
+        PlaylistTandaEditorTest::TearDown();
+    }
+
+    // An expanded tanda.
+    QUuid makeTanda(const QVector<int>& positions) {
+        const QUuid id = m_pEditor->makeTanda(positions, TandaType::Tango);
+        EXPECT_FALSE(id.isNull());
+        if (m_pModel->isTandaCollapsed(id)) {
+            m_pModel->toggleTanda(id);
+        }
+        return id;
+    }
+
+    QPoint upperHalf(int row) const {
+        return QPoint(20, m_pView->rowViewportPosition(row) + 2);
+    }
+    QPoint lowerHalf(int row) const {
+        return QPoint(20,
+                m_pView->rowViewportPosition(row) + m_pView->rowHeight(row) - 2);
+    }
+    QPoint belowTheLastRow() const {
+        return lowerHalf(m_pModel->rowCount() - 1) + QPoint(0, 20);
+    }
+
+    // A drag from another list. Qt sends the drop where the drag entered.
+    void enter(const QMimeData& mimeData, const QPoint& point) {
+        QDragEnterEvent event(
+                point, Qt::CopyAction, &mimeData, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(m_pView->viewport(), &event);
+        EXPECT_TRUE(event.isAccepted());
+    }
+    void drop(const QMimeData& mimeData, const QPoint& point) {
+        QDropEvent event(
+                point, Qt::CopyAction, &mimeData, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(m_pView->viewport(), &event);
+    }
+
+    // Moves the tanda as a drop at this point does.
+    QVector<TrackId> dropTanda(const QUuid& id, const QPoint& point) {
+        QString error;
+        EXPECT_TRUE(m_pEditor->moveTanda(
+                id, m_pView->destinationAnchorForDrop(point, id), &error))
+                << error.toStdString();
+        return tracks();
+    }
+
+    QVector<TrackId> tracks() {
+        return dao().getTrackIdsInPlaylistOrder(m_playlistId);
+    }
+
+    int m_playlistId{-1};
+    std::unique_ptr<PlaylistTableModel> m_pSource;
+    std::unique_ptr<PlaylistTandaEditor> m_pEditor;
+    std::unique_ptr<TandaQueueModel> m_pModel;
+    std::unique_ptr<WTandaQueueView> m_pView;
+};
+
+TEST_F(DropTest, ATandaDraggedDownLandsAtThePointer) {
+    showPlaylist({m_a, m_b, m_c, m_d, m_c, m_d});
+    const QUuid tanda = makeTanda({1, 2});
+    // Rows: header, a, b, c, d, c, d.
+    ASSERT_EQ(7, m_pModel->rowCount());
+
+    // Right below itself, or on itself: it stays.
+    const QVector<TrackId> before = tracks();
+    for (const QPoint& point : {upperHalf(0),
+                 lowerHalf(0),
+                 upperHalf(1),
+                 lowerHalf(1),
+                 lowerHalf(2),
+                 upperHalf(3)}) {
+        EXPECT_EQ(1, m_pView->destinationAnchorForDrop(point, tanda)) << point.y();
+    }
+    EXPECT_EQ(before, dropTanda(tanda, upperHalf(3)));
+
+    // Between the first c and d.
+    EXPECT_EQ(2, m_pView->destinationAnchorForDrop(lowerHalf(3), tanda));
+    EXPECT_EQ(2, m_pView->destinationAnchorForDrop(upperHalf(4), tanda));
+    // Above the last track, and at the end.
+    EXPECT_EQ(4, m_pView->destinationAnchorForDrop(upperHalf(6), tanda));
+    EXPECT_EQ(5, m_pView->destinationAnchorForDrop(lowerHalf(6), tanda));
+    EXPECT_EQ(5, m_pView->destinationAnchorForDrop(belowTheLastRow(), tanda));
+
+    EXPECT_EQ(QVector<TrackId>({m_c, m_a, m_b, m_d, m_c, m_d}),
+            dropTanda(tanda, upperHalf(4)));
+    ASSERT_NE(nullptr, m_pEditor->tandaState()->spanById(tanda));
+    EXPECT_EQ(2, m_pEditor->tandaState()->spanById(tanda)->anchorPosition);
+}
+
+TEST_F(DropTest, ATandaDraggedUpLandsAtThePointer) {
+    showPlaylist({m_a, m_b, m_c, m_d});
+    const QUuid tanda = makeTanda({3, 4});
+    // Rows: a, b, header, c, d.
+    EXPECT_EQ(QVector<TrackId>({m_a, m_c, m_d, m_b}), dropTanda(tanda, lowerHalf(0)));
+    EXPECT_EQ(QVector<TrackId>({m_c, m_d, m_a, m_b}), dropTanda(tanda, upperHalf(0)));
+}
+
+TEST_F(DropTest, ATandaNeverLandsInsideAnother) {
+    showPlaylist({m_a, m_b, m_c, m_d, m_a});
+    const QUuid first = makeTanda({1, 2});
+    const QUuid second = makeTanda({3, 4});
+    // Rows: header, a, b, header, c, d, a.
+    ASSERT_EQ(7, m_pModel->rowCount());
+    EXPECT_EQ(QVector<TrackId>({m_c, m_d, m_a, m_b, m_a}),
+            dropTanda(first, upperHalf(5)));
+    EXPECT_NE(nullptr, m_pEditor->tandaState()->spanById(first));
+    EXPECT_NE(nullptr, m_pEditor->tandaState()->spanById(second));
+    // Rows: header, c, d, header, a, b, a. Up into the other: after it, where
+    // it is now.
+    EXPECT_EQ(3, m_pView->destinationAnchorForDrop(upperHalf(2), first));
+}
+
+TEST_F(DropTest, ATrackDroppedRightOfTheColumnsLandsAtTheRow) {
+    showPlaylist({m_a, m_b, m_c});
+    const int columnsEnd = m_pView->horizontalHeader()->length();
+    m_pView->resize(columnsEnd + 200, 600);
+    QMimeData mimeData;
+    mimeData.setUrls({QUrl::fromLocalFile(
+            internalCollection()->getTrackDAO().getTrackLocation(m_d))});
+    const QPoint point(columnsEnd + 100, upperHalf(1).y());
+    enter(mimeData, point);
+    drop(mimeData, point);
+    EXPECT_EQ(QVector<TrackId>({m_a, m_d, m_b, m_c}), tracks());
 }

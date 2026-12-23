@@ -52,6 +52,10 @@ class WTandaQueueView final : public WTandaView {
     bool showAnimationAt(qint64 elapsed);
     /// How much a row is dimmed, from 0 to 1, because another row plays.
     double dimmingOfRow(int row) const;
+    /// Where a tanda of this list starts after it is dropped at this point, or
+    /// -1 when there is no such tanda.
+    int destinationAnchorForDrop(const QPoint& position, const QUuid& id) const;
+
     bool isAnimationTimerActive() const {
         return m_animationTimer.isActive();
     }
@@ -121,6 +125,9 @@ class WTandaQueueView final : public WTandaView {
     /// stands for its tanda's first track, and past the last row is the
     /// list's size + 1. -1 when there is no list.
     int dropPosition(const QPoint& position) const;
+    /// Where a tanda dropped at this point lands: as dropPosition(), but after
+    /// a tanda, never inside it.
+    int tandaDropPosition(const QPoint& position) const;
     QVector<int> selectedQueuePositions(bool* pAllLeaves = nullptr) const;
     bool canClassifySelection() const;
     bool selectionContainsTandaLeaves() const;
@@ -129,7 +136,6 @@ class WTandaQueueView final : public WTandaView {
     bool selectionIsAllCortinas() const;
     void classifySelection(TandaType type);
     void setContextTanda(const QUuid& id);
-    int destinationAnchorForDrop(const QPoint& position, const QUuid& id) const;
     void moveContextTanda(bool up);
     // Selects the header of this tanda wherever it now is. A move rebuilds the
     // list and leaves the selection on the old row number, so without this a

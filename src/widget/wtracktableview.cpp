@@ -906,6 +906,15 @@ void WTrackTableView::dragMoveEvent(QDragMoveEvent * event) {
     }
 }
 
+int WTrackTableView::dropRowAt(const QPoint& position) const {
+    const int row = rowAt(position.y());
+    if (row < 0) {
+        return model() ? model()->rowCount() : 0;
+    }
+    const int middle = rowViewportPosition(row) + rowHeight(row) / 2;
+    return position.y() > middle ? row + 1 : row;
+}
+
 // Drag-and-drop "drop" event. Occurs when something is dropped onto the track table view
 void WTrackTableView::dropEvent(QDropEvent * event) {
     TrackModel* pTrackModel = getTrackModel();
@@ -929,20 +938,16 @@ void WTrackTableView::dropEvent(QDropEvent * event) {
     // up to the top, which is confusing when you're dragging and dropping. :)
     int vScrollBarPos = verticalScrollBar()->value();
 
-
     // Calculate the model index where the track or tracks are destined to go.
     // (the "drop" position in a drag-and-drop)
     // The user usually drops on the seam between two rows.
-    // We take the row below the seam for reference.
+    // We take the row below the seam for reference. It is invalid at the end.
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     QPoint position = event->position().toPoint();
 #else
     QPoint position = event->pos();
 #endif
-    int dropRow = rowAt(position.y());
-    int height = rowHeight(dropRow);
-    QPoint pointOfRowBelowSeam(position.x(), position.y() + height / 2);
-    QModelIndex destIndex = indexAt(pointOfRowBelowSeam);
+    const QModelIndex destIndex = model()->index(dropRowAt(position), 0);
 
     //qDebug() << "destIndex.row() is" << destIndex.row();
 

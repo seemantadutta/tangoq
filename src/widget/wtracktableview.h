@@ -71,6 +71,10 @@ class WTrackTableView : public WLibraryTableView {
 
     void moveSelection(int delta);
     virtual void moveRows(QList<int> selectedRows, int destRow);
+    /// The row that a drop at this point lands above: the one below the nearest
+    /// edge between two rows, also beside the columns. The number of rows when
+    /// it lands at the end.
+    int dropRowAt(const QPoint& position) const;
     void moveSelectedTracks(QKeyEvent* event);
     void selectTracksById(const QList<TrackId>& tracks, int prevColumn);
     void selectTracksByPosition(const QList<int>& positions, int prevColum);
