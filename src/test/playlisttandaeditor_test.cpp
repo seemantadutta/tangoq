@@ -1394,7 +1394,7 @@ class DropTest : public PlaylistTandaEditorTest {
         return dao().getTrackIdsInPlaylistOrder(m_playlistId);
     }
 
-    const TrackViewControls m_viewControls;
+    TrackViewControls m_viewControls;
     int m_playlistId{-1};
     std::unique_ptr<PlaylistTableModel> m_pSource;
     std::unique_ptr<PlaylistTandaEditor> m_pEditor;
