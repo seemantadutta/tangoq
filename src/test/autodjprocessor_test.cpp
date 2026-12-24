@@ -4624,9 +4624,9 @@ TEST_F(ExpandingListTest, TheRowsStayWhereTheDjLooksElsewhere) {
     EXPECT_EQ(0, top(5));
 
     // A tanda far below.
-    const QUuid far = makeTanda({13, 14, 15, 16});
+    const QUuid farTanda = makeTanda({13, 14, 15, 16});
     showAtTop(0);
-    m_pState->setCollapsedByTangoQ(far, false);
+    m_pState->setCollapsedByTangoQ(farTanda, false);
     EXPECT_EQ(0, top(0));
 }
 
