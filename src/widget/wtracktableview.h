@@ -83,6 +83,8 @@ class WTrackTableView : public WLibraryTableView {
     int dropLineRow() const;
     /// Whether moving these rows above that one leaves the order as it is.
     virtual bool staysInPlace(const QList<int>& rows, int destRow) const;
+    /// Whether dropping these rows of this list at this point changes anything.
+    virtual bool dropChanges(const QList<int>& rows, const QPoint& position) const;
     /// Whether this is a track list that shows the same list as this one, or
     /// this one itself. A drag between the two moves tracks instead of adding
     /// them again.
@@ -195,6 +197,10 @@ class WTrackTableView : public WLibraryTableView {
     /// As dropLineRow(), for tracks dropped at this point. Lists where a drop
     /// has no place of its own, such as crates, have no line.
     virtual int dropLineRowAt(const QPoint& position) const;
+    /// How far from the left the line starts for a drop at this point.
+    virtual int dropLineInsetAt(const QPoint& position) const;
+    /// Moves these rows of this list to where a drop at this point lands.
+    virtual void dropRows(const QList<int>& rows, const QPoint& position);
     // Returns the list of selected row numbers, or an empty list if none are selected.
     QList<int> getSelectedRowNumbers() const;
     /// The view with the dragged tracks when they come from this list.

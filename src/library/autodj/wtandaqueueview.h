@@ -56,6 +56,11 @@ class WTandaQueueView final : public WTandaView {
     /// -1 when there is no such tanda.
     int destinationAnchorForDrop(const QPoint& position, const QUuid& id) const;
     bool staysInPlace(const QList<int>& rows, int destRow) const override;
+    bool dropChanges(const QList<int>& rows, const QPoint& position) const override;
+    /// Whether these rows are tracks of one tanda and stay in it when they are
+    /// dropped at this point. The lower half of its header is inside, and so is
+    /// its last track. Any other row and the empty space are outside.
+    bool dropStaysInTanda(const QList<int>& rows, const QPoint& position) const;
     /// The main queue and the docked queue show the same list.
     bool showsSameList(const QObject* pView) const override;
     /// The row that the drop line is above when this tanda of this list is
@@ -78,6 +83,8 @@ class WTandaQueueView final : public WTandaView {
     void dragLeaveEvent(QDragLeaveEvent* pEvent) override;
     void dropEvent(QDropEvent* pEvent) override;
     int dropLineRowAt(const QPoint& position) const override;
+    int dropLineInsetAt(const QPoint& position) const override;
+    void dropRows(const QList<int>& rows, const QPoint& position) override;
     // Drag-and-drop and the keyboard both move tracks through here. A move
     // that includes the playing track is refused as a whole.
     void moveRows(QList<int> selectedRows, int destRow) override;
@@ -135,6 +142,20 @@ class WTandaQueueView final : public WTandaView {
     int dropPosition(const QPoint& position) const;
     /// As dropPosition(), for a drop above this row.
     int positionAboveRow(int row) const;
+    /// The tanda that all these rows are tracks of, or null.
+    const TandaSpan* tandaOfTracks(const QList<int>& rows) const;
+    /// The tanda that these tracks leave at its edge when they are dropped at
+    /// this point. Moving them does not end it, as they stay beside it.
+    QUuid tandaLeftBy(const QList<int>& rows, const QPoint& position) const;
+    /// Ungroups the tanda that tracks leave, and selects them where they are
+    /// now, from this one-based position on.
+    void leaveTanda(const QUuid& id, int firstPosition, int tracks);
+    /// Whether the playing track is among these rows. A message says so.
+    bool refuseToMove(const QList<int>& rows);
+    void selectRows(const QList<int>& rows);
+    static QList<int> rowsDraggedFrom(const WTrackTableView* pView);
+    /// Alt+Up on the first track of a tanda, or Alt+Down on the last one.
+    bool leaveTandaByKey(bool up);
     /// Where a tanda dropped at this point lands: as dropPosition(), but after
     /// a tanda, never inside it.
     int tandaDropPosition(const QPoint& position) const;

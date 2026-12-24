@@ -994,11 +994,22 @@ int WTrackTableView::dropLineRowAt(const QPoint& position) const {
     if (!pTrackModel || !pTrackModel->hasCapabilities(TrackModel::Capability::Reorder)) {
         return -1;
     }
-    const int row = dropRowAt(position);
     return m_pOwnTracksView &&
-                    staysInPlace(m_pOwnTracksView->getSelectedRowNumbers(), row)
+                    !dropChanges(m_pOwnTracksView->getSelectedRowNumbers(), position)
             ? -1
-            : row;
+            : dropRowAt(position);
+}
+
+int WTrackTableView::dropLineInsetAt(const QPoint&) const {
+    return 0;
+}
+
+bool WTrackTableView::dropChanges(const QList<int>& rows, const QPoint& position) const {
+    return !staysInPlace(rows, dropRowAt(position));
+}
+
+void WTrackTableView::dropRows(const QList<int>& rows, const QPoint& position) {
+    moveRows(rows, dropRowAt(position));
 }
 
 bool WTrackTableView::showsSameList(const QObject* pView) const {
@@ -1011,8 +1022,7 @@ void WTrackTableView::moveSelectedTracksFrom(
     // when the QModelIndexes all become invalid (eg. after moveTrack()
     // or addTrack())
     const QList<int> selectedRows = pView->getSelectedRowNumbers();
-    const int destRow = dropRowAt(position);
-    if (selectedRows.isEmpty() || staysInPlace(selectedRows, destRow)) {
+    if (selectedRows.isEmpty() || !dropChanges(selectedRows, position)) {
         return;
     }
     if (pView != this) {
@@ -1021,7 +1031,7 @@ void WTrackTableView::moveSelectedTracksFrom(
         pView->clearSelection();
         clearSelection();
     }
-    moveRows(selectedRows, destRow);
+    dropRows(selectedRows, position);
 }
 
 bool WTrackTableView::staysInPlace(const QList<int>& rows, int destRow) const {
@@ -1059,7 +1069,8 @@ void WTrackTableView::paintDropLine() {
             0,
             std::max(0, viewport()->height() - kDropLineWidth));
     QPainter painter(viewport());
-    painter.fillRect(0, y, viewport()->width(), kDropLineWidth, kOutlineColor);
+    const int inset = m_dropPoint ? dropLineInsetAt(*m_dropPoint) : 0;
+    painter.fillRect(inset, y, viewport()->width() - inset, kDropLineWidth, kOutlineColor);
 }
 
 int WTrackTableView::dropRowAt(const QPoint& position) const {
