@@ -61,6 +61,10 @@ class PlayingRowStyle final : public QObject {
     bool animateTandaHeader() const;
     void setAnimateTandaHeader(bool animate);
 
+    /// Whether a collapsed tanda expands while it plays. Off by default.
+    bool expandPlayingTanda() const;
+    void setExpandPlayingTanda(bool expand);
+
     /// How much the other rows are dimmed while a track plays. 0 is off.
     /// Not in the preferences: a dimmed track looks like one that has played
     /// (decided 2026-12-21).

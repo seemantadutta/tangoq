@@ -30,6 +30,7 @@ class WLibrarySidebar;
 class QAction;
 class QModelIndex;
 class QPoint;
+class PlayingTandaExpander;
 class TandaQueueState;
 enum class TandaType;
 
@@ -117,6 +118,7 @@ class AutoDJFeature : public LibraryFeature, public TandaEditor {
     int m_iAutoDJPlaylistId;
     AutoDJProcessor* m_pAutoDJProcessor;
     std::unique_ptr<TandaQueueState> m_pTandaQueueState;
+    std::unique_ptr<PlayingTandaExpander> m_pPlayingTandaExpander;
     bool m_tandaMoveInProgress{false};
     parented_ptr<TreeItemModel> m_pSidebarModel;
     DlgAutoDJ* m_pAutoDJView;

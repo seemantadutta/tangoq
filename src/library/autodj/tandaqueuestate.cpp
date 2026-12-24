@@ -539,6 +539,17 @@ bool TandaQueueState::setCollapsed(const QUuid& id, bool collapsed) {
     return true;
 }
 
+bool TandaQueueState::setCollapsedByTangoQ(const QUuid& id, bool collapsed) {
+    const TandaSpan* pSpan = spanById(id);
+    if (!pSpan || pSpan->collapsed == collapsed) {
+        return false;
+    }
+    emit aboutToCollapseByTangoQ();
+    setCollapsed(id, collapsed);
+    emit collapsedByTangoQ(id, collapsed);
+    return true;
+}
+
 int TandaQueueState::dissolveIf(
         const std::function<bool(const TandaSpan&)>& predicate) {
     const int oldSize = m_spans.size();

@@ -173,6 +173,22 @@ class WTandaQueueView final : public WTandaView {
     // second Alt+Up/Down would act on whatever row took the tanda's place.
     void selectTandaHeader(const QUuid& id);
     void renameContextTanda();
+
+    // A row that can be found again after the list was rebuilt: a track by its
+    // source row, or the header of a tanda.
+    struct RowId {
+        int sourceRow{-1};
+        QUuid tandaId;
+    };
+    RowId rowId(int row) const;
+    // -1 when the row is not shown now.
+    int rowOf(const RowId& id) const;
+    // Before and after TangoQ expands or collapses a tanda: the selection stays,
+    // and so does the top row.
+    void rememberRows();
+    void restoreRows(const QUuid& id, bool collapsed);
+    void scrollRowToTop(int row, int offset = 0);
+
     void showError(const QString& message);
 
     QUuid m_contextTandaId;
@@ -195,4 +211,10 @@ class WTandaQueueView final : public WTandaView {
     bool m_animating{false};
     QTimer m_pauseBlinkTimer;
     bool m_pauseBlinkOn{true};
+    // What rememberRows() saw.
+    QList<RowId> m_selectedRowIds;
+    RowId m_currentRowId;
+    int m_currentColumn{-1};
+    RowId m_topRowId;
+    int m_topRowOffset{0};
 };

@@ -8,6 +8,8 @@
 #include "control/controlproxy.h"
 #include "library/autodj/autodjprocessor.h"
 #include "library/autodj/dlgautodj.h"
+#include "library/autodj/playingrowstyle.h"
+#include "library/autodj/playingtandaexpander.h"
 #include "library/autodj/tandacolorpalette.h"
 #include "library/autodj/tandaqueuemodel.h"
 #include "library/autodj/tandaqueuestate.h"
@@ -96,6 +98,12 @@ AutoDJFeature::AutoDJFeature(Library* pLibrary,
             m_playlistDao.getTrackIdsInPlaylistOrder(m_iAutoDJPlaylistId));
     m_pAutoDJProcessor->getTableModel()->setTandaQueueState(
             m_pTandaQueueState.get());
+    m_pPlayingTandaExpander = std::make_unique<PlayingTandaExpander>(
+            m_pTandaQueueState.get(), PlayingRowStyle::shared(m_pConfig));
+    connect(m_pAutoDJProcessor,
+            &AutoDJProcessor::playingQueuePositionChanged,
+            m_pPlayingTandaExpander.get(),
+            &PlayingTandaExpander::setPlayingPosition);
     // Describe each play as it happens, while the marks and the tanda at its
     // queue position are those it was played with.
     connect(m_pAutoDJProcessor,

@@ -45,7 +45,12 @@ TEST_F(PlayingRowStyleTest, DefaultsAndSavedChoices) {
     style.setAnimateTandaHeader(false);
     EXPECT_EQ(5, changed.count());
 
+    EXPECT_FALSE(style.expandPlayingTanda());
+    style.setExpandPlayingTanda(true);
+    EXPECT_EQ(6, changed.count());
+
     const PlayingRowStyle reopened(config());
+    EXPECT_TRUE(reopened.expandPlayingTanda());
     EXPECT_EQ(4, reopened.animationSpeed());
     EXPECT_EQ(45, reopened.dimPercent());
     EXPECT_FALSE(reopened.animateTandaHeader());

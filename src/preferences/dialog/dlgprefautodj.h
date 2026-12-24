@@ -98,6 +98,7 @@ class DlgPrefAutoDJ : public DlgPreferencePage, public Ui::DlgPrefAutoDJDlg {
     QComboBox* m_pPlayingRowSpeedComboBox{nullptr};
     QSpinBox* m_pPlayingRowSizeSpinBox{nullptr};
     QCheckBox* m_pPlayingRowHeaderCheckBox{nullptr};
+    QCheckBox* m_pExpandPlayingTandaCheckBox{nullptr};
     SelectionStyle* const m_pSelectionStyle;
     QComboBox* m_pSelectionModeComboBox{nullptr};
     QPushButton* m_pSelectionColorButton{nullptr};
