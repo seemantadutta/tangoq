@@ -23,6 +23,8 @@ const ConfigKey kSpeedKey(
         QStringLiteral("[TangoPlayingRow]"), QStringLiteral("AnimationSpeed"));
 const ConfigKey kAnimateHeaderKey(
         QStringLiteral("[TangoPlayingRow]"), QStringLiteral("AnimateTandaHeader"));
+const ConfigKey kExpandTandaKey(
+        QStringLiteral("[TangoPlayingRow]"), QStringLiteral("ExpandPlayingTanda"));
 const ConfigKey kDimKey(
         QStringLiteral("[TangoPlayingRow]"), QStringLiteral("DimOtherRowsPercent"));
 const ConfigKey kEnlargeKey(
@@ -109,6 +111,18 @@ void PlayingRowStyle::setAnimateTandaHeader(bool animate) {
         return;
     }
     m_pConfig->setValue(kAnimateHeaderKey, animate);
+    emit changed();
+}
+
+bool PlayingRowStyle::expandPlayingTanda() const {
+    return m_pConfig && m_pConfig->getValue(kExpandTandaKey, false);
+}
+
+void PlayingRowStyle::setExpandPlayingTanda(bool expand) {
+    if (!m_pConfig || expand == expandPlayingTanda()) {
+        return;
+    }
+    m_pConfig->setValue(kExpandTandaKey, expand);
     emit changed();
 }
 

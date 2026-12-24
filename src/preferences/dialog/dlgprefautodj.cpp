@@ -316,6 +316,15 @@ void DlgPrefAutoDJ::setupPlayingRowEditors() {
                "TangoQ queue."));
     pForm->addRow(tr("Playing tanda size"), m_pPlayingRowSizeSpinBox);
 
+    m_pExpandPlayingTandaCheckBox =
+            new QCheckBox(tr("Expand a collapsed tanda while it plays"), pGroup);
+    m_pExpandPlayingTandaCheckBox->setObjectName(
+            QStringLiteral("ExpandPlayingTandaCheckBox"));
+    m_pExpandPlayingTandaCheckBox->setToolTip(
+            tr("TangoQ collapses the tanda again when it ends. A tanda that "
+               "you expand or collapse yourself stays that way."));
+    pForm->addRow(m_pExpandPlayingTandaCheckBox);
+
     m_pPlayingRowAnimationComboBox = new QComboBox(pGroup);
     m_pPlayingRowAnimationComboBox->setObjectName(
             QStringLiteral("PlayingRowAnimationComboBox"));
@@ -371,6 +380,7 @@ void DlgPrefAutoDJ::loadPlayingRowStyle() {
             m_pPlayingRowSpeedComboBox->findData(m_pPlayingRowStyle->animationSpeed()));
     m_pPlayingRowSizeSpinBox->setValue(m_pPlayingRowStyle->enlargePercent());
     m_pPlayingRowHeaderCheckBox->setChecked(m_pPlayingRowStyle->animateTandaHeader());
+    m_pExpandPlayingTandaCheckBox->setChecked(m_pPlayingRowStyle->expandPlayingTanda());
     m_pPlayingRowAnimationComboBox->setCurrentIndex(
             m_pPlayingRowAnimationComboBox->findData(
                     static_cast<int>(m_pPlayingRowStyle->animation())));
@@ -671,6 +681,7 @@ void DlgPrefAutoDJ::slotApply() {
             m_pSelectionModeComboBox->currentData().toInt()));
     m_pPlayingRowStyle->setEnlargePercent(m_pPlayingRowSizeSpinBox->value());
     m_pPlayingRowStyle->setAnimateTandaHeader(m_pPlayingRowHeaderCheckBox->isChecked());
+    m_pPlayingRowStyle->setExpandPlayingTanda(m_pExpandPlayingTandaCheckBox->isChecked());
     m_pPlayingRowStyle->setAnimationSpeed(
             m_pPlayingRowSpeedComboBox->currentData().toInt());
     m_pPlayingRowStyle->setAnimation(static_cast<PlayingRowAnimation>(
@@ -794,6 +805,7 @@ void DlgPrefAutoDJ::slotResetToDefaults() {
 
     m_pPlayingRowSizeSpinBox->setValue(PlayingRowStyle::kDefaultEnlargePercent);
     m_pPlayingRowHeaderCheckBox->setChecked(true);
+    m_pExpandPlayingTandaCheckBox->setChecked(false);
     m_pPlayingRowSpeedComboBox->setCurrentIndex(0);
     m_pPlayingRowAnimationComboBox->setCurrentIndex(
             m_pPlayingRowAnimationComboBox->findData(

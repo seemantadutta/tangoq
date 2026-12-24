@@ -25,6 +25,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QSet>
 #include <algorithm>
 #include <utility>
@@ -192,6 +193,7 @@ WTandaQueueView::WTandaQueueView(QWidget* pParent,
 void WTandaQueueView::setModel(QAbstractItemModel* pModel) {
     if (TandaQueueModel* pOldModel = tandaModel()) {
         stopAnimation();
+        disconnect(pOldModel->tandaState(), nullptr, this, nullptr);
         disconnect(pOldModel,
                 &QAbstractItemModel::modelReset,
                 this,
@@ -213,6 +215,14 @@ void WTandaQueueView::setModel(QAbstractItemModel* pModel) {
                 &TandaQueueModel::playingVisibleRowChanged,
                 this,
                 &WTandaQueueView::playingRowMoved);
+        connect(pNewModel->tandaState(),
+                &TandaQueueState::aboutToCollapseByTangoQ,
+                this,
+                &WTandaQueueView::rememberRows);
+        connect(pNewModel->tandaState(),
+                &TandaQueueState::collapsedByTangoQ,
+                this,
+                &WTandaQueueView::restoreRows);
     }
     updatePlayingRowStyle();
 }
@@ -1326,6 +1336,81 @@ void WTandaQueueView::selectTandaHeader(const QUuid& id) {
             scrollTo(headerIndex);
             return;
         }
+    }
+}
+
+WTandaQueueView::RowId WTandaQueueView::rowId(int row) const {
+    const TandaQueueModel* pModel = tandaModel();
+    if (row < 0 || !pModel) {
+        return {};
+    }
+    return pModel->isHeaderRow(row)
+            ? RowId{-1, pModel->tandaIdForRow(row)}
+            : RowId{pModel->sourceRowForVisibleRow(row), QUuid()};
+}
+
+int WTandaQueueView::rowOf(const RowId& id) const {
+    const TandaQueueModel* pModel = tandaModel();
+    if (id.sourceRow >= 0) {
+        return pModel->mapFromSource(pModel->playlistModel()->index(id.sourceRow, 0)).row();
+    }
+    for (int row = 0; !id.tandaId.isNull() && row < pModel->rowCount(); ++row) {
+        if (pModel->isHeaderRow(row) && pModel->tandaIdForRow(row) == id.tandaId) {
+            return row;
+        }
+    }
+    return -1;
+}
+
+void WTandaQueueView::rememberRows() {
+    m_selectedRowIds.clear();
+    const QModelIndexList selected = selectionModel()->selectedRows();
+    for (const QModelIndex& index : selected) {
+        m_selectedRowIds.append(rowId(index.row()));
+    }
+    m_currentRowId = rowId(currentIndex().row());
+    m_currentColumn = currentIndex().column();
+    const int topRow = rowAt(0);
+    m_topRowId = rowId(topRow);
+    m_topRowOffset = topRow < 0 ? 0 : rowViewportPosition(topRow);
+}
+
+void WTandaQueueView::restoreRows(const QUuid& id, bool collapsed) {
+    // The new rows and the range of the scroll bar.
+    executeDelayedItemsLayout();
+    updateGeometries();
+
+    int topRow = rowOf(m_topRowId);
+    int offset = m_topRowOffset;
+    if (topRow < 0 && collapsed) {
+        // It was a track of this tanda.
+        topRow = rowOf({-1, id});
+        offset = 0;
+    }
+    if (topRow >= 0) {
+        scrollRowToTop(topRow, offset);
+    }
+
+    if (const int row = rowOf(m_currentRowId); row >= 0) {
+        // Making it current must not scroll to it.
+        const int scrolled = verticalScrollBar()->value();
+        selectionModel()->setCurrentIndex(
+                model()->index(row, m_currentColumn), QItemSelectionModel::NoUpdate);
+        verticalScrollBar()->setValue(scrolled);
+    }
+    for (const RowId& selected : std::as_const(m_selectedRowIds)) {
+        if (const int row = rowOf(selected); row >= 0) {
+            selectionModel()->select(model()->index(row, 0),
+                    QItemSelectionModel::Select | QItemSelectionModel::Rows);
+        }
+    }
+}
+
+void WTandaQueueView::scrollRowToTop(int row, int offset) {
+    if (verticalScrollMode() == QAbstractItemView::ScrollPerPixel) {
+        verticalScrollBar()->setValue(verticalHeader()->sectionPosition(row) - offset);
+    } else {
+        verticalScrollBar()->setValue(verticalHeader()->visualIndex(row));
     }
 }
 

@@ -76,6 +76,9 @@ class TandaQueueState : public QObject {
     /// Sets a custom display name; an empty name reverts to the auto type label.
     bool setName(const QUuid& id, const QString& name);
     bool setCollapsed(const QUuid& id, bool collapsed);
+    /// As setCollapsed(), when TangoQ does it rather than the DJ. The lists then
+    /// keep their selection and the rows they show.
+    bool setCollapsedByTangoQ(const QUuid& id, bool collapsed);
 
     const TandaSpan* spanById(const QUuid& id) const;
     const TandaSpan* spanAtPosition(int oneBasedPosition) const;
@@ -105,6 +108,9 @@ class TandaQueueState : public QObject {
   signals:
     void spansChanged();
     void collapsedChanged(const QUuid& id, bool collapsed);
+    /// Around a change by setCollapsedByTangoQ().
+    void aboutToCollapseByTangoQ();
+    void collapsedByTangoQ(const QUuid& id, bool collapsed);
 
   private:
     static bool sequenceMatches(const QVector<TrackId>& queue,

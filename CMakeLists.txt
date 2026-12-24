@@ -960,6 +960,7 @@ add_library(mixxx-lib STATIC EXCLUDE_FROM_ALL
   src/library/autodj/autodjfeature.cpp
   src/library/autodj/autodjprocessor.cpp
   src/library/autodj/playingrowstyle.cpp
+  src/library/autodj/playingtandaexpander.cpp
   src/library/autodj/playingtitledelegate.cpp
   src/library/autodj/tandacolorpalette.cpp
   src/library/autodj/tandaeditor.cpp
@@ -2353,6 +2354,7 @@ if(BUILD_TESTING)
     src/test/synctrackmetadatatest.cpp
     src/test/tableview_test.cpp
     src/test/playingrowstyle_test.cpp
+    src/test/playingtandaexpander_test.cpp
     src/test/tandacolorpalette_test.cpp
     src/test/tandaqueuechecks_test.cpp
     src/test/tandaqueuestate_test.cpp

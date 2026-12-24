@@ -4546,6 +4546,119 @@ TEST_F(PlayingRowLookTest, AnimatingTheTandaHeaderIsASetting) {
     }
 }
 
+// Changes that TangoQ makes to a list that the DJ looks at.
+class ExpandingListTest : public PlayingRowLookTest {
+  protected:
+    // Rows are 40 pixels high and the playing tanda is not larger. Seven rows
+    // fit. The queue has 16 tracks.
+    void showList() {
+        style()->setEnlargePercent(0);
+        play(QStringLiteral("ABCDABCDABCDABCD"));
+        showWidget();
+        m_pWidget->resize(600, 40 * 7 + 40);
+        m_pWidget->show();
+        m_pWidget->resize(600,
+                m_pWidget->height() + 40 * 7 - m_pWidget->viewport()->height());
+    }
+
+    QUuid makeTanda(const QVector<int>& positions) {
+        const QUuid id = m_pState->classify(positions, TandaType::Tango);
+        EXPECT_FALSE(id.isNull());
+        m_pState->setCollapsed(id, true);
+        return id;
+    }
+
+    int top(int row) const {
+        return m_pWidget->rowViewportPosition(row);
+    }
+
+    int bottom(int row) const {
+        return top(row) + m_pWidget->rowHeight(row);
+    }
+
+    void showAtTop(int row) {
+        m_pWidget->scrollTo(m_pView->index(row, 0), QAbstractItemView::PositionAtTop);
+        ASSERT_EQ(0, top(row));
+    }
+};
+
+TEST_F(ExpandingListTest, ATandaThatShowsExpandsWithoutScrolling) {
+    showList();
+    for (const auto mode : {QAbstractItemView::ScrollPerItem,
+                 QAbstractItemView::ScrollPerPixel}) {
+        m_pWidget->setVerticalScrollMode(mode);
+        // At the lower edge, just below the list, and taller than the list.
+        for (const QVector<int>& positions : {QVector<int>{7, 8, 9, 10},
+                     QVector<int>{8, 9, 10},
+                     QVector<int>{5, 6, 7, 8, 9, 10, 11, 12}}) {
+            const QUuid tanda = makeTanda(positions);
+            showAtTop(0);
+            const int rows = m_pView->rowCount();
+            m_pState->setCollapsedByTangoQ(tanda, false);
+            EXPECT_EQ(rows + positions.size(), m_pView->rowCount());
+            EXPECT_EQ(0, top(0));
+            m_pState->ungroup(tanda);
+        }
+    }
+}
+
+TEST_F(ExpandingListTest, TheLastTandaExpandsWithoutScrolling) {
+    showList();
+    const QUuid tanda = makeTanda({13, 14, 15, 16});
+    m_pWidget->scrollToBottom();
+    ASSERT_TRUE(m_pView->isHeaderRow(12));
+    ASSERT_EQ(m_pWidget->viewport()->height(), bottom(12));
+    m_pState->setCollapsedByTangoQ(tanda, false);
+    EXPECT_EQ(17, m_pView->rowCount());
+    EXPECT_EQ(m_pWidget->viewport()->height(), bottom(12));
+}
+
+TEST_F(ExpandingListTest, TheRowsStayWhereTheDjLooksElsewhere) {
+    showList();
+    const QUuid tanda = makeTanda({1, 2, 3});
+    // Row 5 is track 8.
+    showAtTop(5);
+    m_pState->setCollapsedByTangoQ(tanda, false);
+    EXPECT_EQ(0, top(8));
+    m_pState->setCollapsedByTangoQ(tanda, true);
+    EXPECT_EQ(0, top(5));
+
+    // A tanda far below.
+    const QUuid far = makeTanda({13, 14, 15, 16});
+    showAtTop(0);
+    m_pState->setCollapsedByTangoQ(far, false);
+    EXPECT_EQ(0, top(0));
+}
+
+TEST_F(ExpandingListTest, TheSelectionStays) {
+    showList();
+    const QUuid tanda = makeTanda({1, 2, 3});
+    const QUuid other = makeTanda({4, 5});
+    // Header, header, then track 6.
+    m_pWidget->setCurrentIndex(m_pView->index(2, 1));
+    m_pWidget->clearSelection();
+    for (const int row : {1, 2}) {
+        m_pWidget->selectionModel()->select(m_pView->index(row, 0),
+                QItemSelectionModel::Select | QItemSelectionModel::Rows);
+    }
+    m_pState->setCollapsedByTangoQ(tanda, false);
+    QList<int> rows;
+    const QModelIndexList selected = m_pWidget->selectionModel()->selectedRows();
+    for (const QModelIndex& index : selected) {
+        rows.append(index.row());
+    }
+    std::sort(rows.begin(), rows.end());
+    EXPECT_EQ((QList<int>{4, 5}), rows);
+    EXPECT_EQ(other, m_pView->tandaIdForRow(4));
+    EXPECT_EQ(m_pView->index(5, 1), m_pWidget->currentIndex());
+
+    // The tracks of a tanda that collapses are gone, and so is their selection.
+    m_pWidget->clearSelection();
+    m_pWidget->selectRow(1);
+    m_pState->setCollapsedByTangoQ(tanda, true);
+    EXPECT_TRUE(m_pWidget->selectionModel()->selectedRows().isEmpty());
+}
+
 TEST_F(PlayingRowLookTest, ACollapsedPlayingTandaBreathesInItsOwnColor) {
     play(QStringLiteral("ABCD"));
     showWidget();
