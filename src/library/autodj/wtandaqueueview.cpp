@@ -56,6 +56,8 @@ constexpr int kProgressPipsLeft = 10;
 constexpr double kPlayingGroupDimming = 0.35;
 // About 30 frames a second while the playing row moves.
 constexpr int kAnimationFrameMillis = 33;
+// The drop line starts here when tracks stay in their tanda.
+constexpr int kInsideTandaInset = 40;
 constexpr int kAnimationIdleMillis = 250;
 
 QUuid tandaIdFromMimeData(const QMimeData* pMimeData) {
@@ -538,6 +540,12 @@ void WTandaQueueView::keyPressEvent(QKeyEvent* pEvent) {
     }
     TandaQueueModel* pModel = tandaModel();
     const QModelIndex current = currentIndex();
+    if (pEvent->modifiers().testFlag(Qt::AltModifier) &&
+            (pEvent->key() == Qt::Key_Up || pEvent->key() == Qt::Key_Down) &&
+            leaveTandaByKey(pEvent->key() == Qt::Key_Up)) {
+        pEvent->accept();
+        return;
+    }
     if (pModel && editor() && current.isValid() && pModel->isHeaderRow(current.row())) {
         const QUuid id = pModel->tandaIdForRow(current.row());
         if (canEditTandaPositions() &&
@@ -1040,7 +1048,151 @@ int WTandaQueueView::dropLineRowAt(const QPoint& position) const {
             }
         }
     }
-    return WTandaView::dropLineRowAt(position);
+    const int row = WTandaView::dropLineRowAt(position);
+    // Other tracks dropped between a header and its first track land above the
+    // header.
+    return row > 0 && pModel && pModel->isHeaderRow(row - 1) &&
+                    positionAboveRow(row - 1) == positionAboveRow(row) &&
+                    dropLineInsetAt(position) == 0
+            ? row - 1
+            : row;
+}
+
+int WTandaQueueView::dropLineInsetAt(const QPoint& position) const {
+    return !m_dragsTandas && m_pOwnTracksView &&
+                    dropStaysInTanda(rowsDraggedFrom(m_pOwnTracksView), position)
+            ? kInsideTandaInset
+            : 0;
+}
+
+QList<int> WTandaQueueView::rowsDraggedFrom(const WTrackTableView* pView) {
+    const auto* pTandaView = qobject_cast<const WTandaQueueView*>(pView);
+    return pTandaView ? pTandaView->getSelectedRowNumbers() : QList<int>();
+}
+
+const TandaSpan* WTandaQueueView::tandaOfTracks(const QList<int>& rows) const {
+    const TandaQueueModel* pModel = tandaModel();
+    const TandaQueueState* pState = tandaState();
+    if (!pModel || !pState || rows.isEmpty()) {
+        return nullptr;
+    }
+    const TandaSpan* pTanda = nullptr;
+    for (const int row : rows) {
+        const int sourceRow = pModel->isHeaderRow(row) ? -1 : pModel->sourceRowForVisibleRow(row);
+        const TandaSpan* pSpan = sourceRow < 0 ? nullptr : pState->spanAtPosition(sourceRow + 1);
+        if (!pSpan || (pTanda && pSpan != pTanda)) {
+            return nullptr;
+        }
+        pTanda = pSpan;
+    }
+    return pTanda;
+}
+
+bool WTandaQueueView::dropStaysInTanda(
+        const QList<int>& rows, const QPoint& position) const {
+    const TandaQueueModel* pModel = tandaModel();
+    const TandaSpan* pSpan = tandaOfTracks(rows);
+    const int row = rowAt(position.y());
+    if (!pSpan || row < 0) {
+        return false;
+    }
+    if (pModel->isHeaderRow(row)) {
+        return pModel->tandaIdForRow(row) == pSpan->id && dropRowAt(position) > row;
+    }
+    return tandaOfTracks({row}) == pSpan;
+}
+
+QUuid WTandaQueueView::tandaLeftBy(
+        const QList<int>& rows, const QPoint& position) const {
+    const TandaSpan* pSpan = tandaOfTracks(rows);
+    if (!pSpan || !canEditTandaPositions() || dropStaysInTanda(rows, position)) {
+        return {};
+    }
+    const int dropAt = dropPosition(position);
+    return dropAt == pSpan->anchorPosition ||
+                    dropAt == pSpan->anchorPosition + pSpan->members.size()
+            ? pSpan->id
+            : QUuid();
+}
+
+bool WTandaQueueView::dropChanges(
+        const QList<int>& rows, const QPoint& position) const {
+    return !tandaLeftBy(rows, position).isNull() ||
+            WTandaView::dropChanges(rows, position);
+}
+
+void WTandaQueueView::dropRows(const QList<int>& rows, const QPoint& position) {
+    const QUuid id = tandaLeftBy(rows, position);
+    if (id.isNull()) {
+        WTandaView::dropRows(rows, position);
+        return;
+    }
+    if (refuseToMove(rows)) {
+        return;
+    }
+    const int tracks = static_cast<int>(rows.size());
+    const int dropAt = dropPosition(position);
+    const bool above = dropAt == tandaOfTracks(rows)->anchorPosition;
+    if (WTandaView::dropChanges(rows, position)) {
+        WTandaView::moveRows(rows, dropRowAt(position));
+    }
+    leaveTanda(id, above ? dropAt : dropAt - tracks, tracks);
+}
+
+void WTandaQueueView::leaveTanda(const QUuid& id, int firstPosition, int tracks) {
+    if (!editor() || !editor()->ungroupTanda(id)) {
+        return;
+    }
+    // The header went, so the tracks have other rows.
+    const TandaQueueModel* pModel = tandaModel();
+    QList<int> rows;
+    for (int sourceRow = firstPosition - 1; sourceRow < firstPosition - 1 + tracks; ++sourceRow) {
+        const QModelIndex index =
+                pModel->mapFromSource(pModel->playlistModel()->index(sourceRow, 0));
+        if (index.isValid()) {
+            rows.append(index.row());
+        }
+    }
+    selectRows(rows);
+}
+
+bool WTandaQueueView::leaveTandaByKey(bool up) {
+    if (!canEditTandaPositions()) {
+        return false;
+    }
+    const QList<int> rows = getSelectedRowNumbers();
+    const TandaSpan* pSpan = tandaOfTracks(rows);
+    if (!pSpan) {
+        return false;
+    }
+    const auto [first, last] = std::minmax_element(rows.cbegin(), rows.cend());
+    const int edge = tandaModel()->sourceRowForVisibleRow(up ? *first : *last) + 1;
+    if (*last - *first + 1 != rows.size() ||
+            edge != pSpan->anchorPosition + (up ? 0 : pSpan->members.size() - 1)) {
+        return false;
+    }
+    // A copy: the span goes with the tanda.
+    const QUuid id = pSpan->id;
+    if (!refuseToMove(rows)) {
+        leaveTanda(id,
+                tandaModel()->sourceRowForVisibleRow(*first) + 1,
+                static_cast<int>(rows.size()));
+    }
+    return true;
+}
+
+void WTandaQueueView::selectRows(const QList<int>& rows) {
+    if (!selectionModel() || rows.isEmpty()) {
+        return;
+    }
+    const int column = std::max(0, currentIndex().column());
+    selectionModel()->setCurrentIndex(
+            model()->index(rows.first(), column), QItemSelectionModel::NoUpdate);
+    clearSelection();
+    for (const int row : rows) {
+        selectionModel()->select(model()->index(row, 0),
+                QItemSelectionModel::Select | QItemSelectionModel::Rows);
+    }
 }
 
 bool WTandaQueueView::showsSameList(const QObject* pView) const {
@@ -1288,16 +1440,20 @@ void WTandaQueueView::showTandaHeaderMenu(
 }
 
 void WTandaQueueView::moveRows(QList<int> selectedRows, int destRow) {
-    TandaQueueModel* pModel = tandaModel();
-    if (pModel) {
-        for (int row : std::as_const(selectedRows)) {
-            if (!pModel->canMoveVisibleRow(row)) {
-                showError(AutoDJFeature::playingTrackIsFixedMessage());
-                return;
-            }
-        }
+    if (!refuseToMove(selectedRows)) {
+        WTandaView::moveRows(std::move(selectedRows), destRow);
     }
-    WTandaView::moveRows(std::move(selectedRows), destRow);
+}
+
+bool WTandaQueueView::refuseToMove(const QList<int>& rows) {
+    const TandaQueueModel* pModel = tandaModel();
+    if (!pModel || std::all_of(rows.cbegin(), rows.cend(), [pModel](int row) {
+            return pModel->canMoveVisibleRow(row);
+        })) {
+        return false;
+    }
+    showError(AutoDJFeature::playingTrackIsFixedMessage());
+    return true;
 }
 
 void WTandaQueueView::showError(const QString& message) {

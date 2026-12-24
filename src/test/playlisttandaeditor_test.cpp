@@ -1727,3 +1727,205 @@ TEST_F(DropTest, ALockedPlaylistShowsNoLine) {
     move(mimeData, upperHalf(1));
     EXPECT_EQ(-1, m_pView->dropLineRow());
 }
+
+// Taking tracks out of a tanda. At its edges the order of the list stays the
+// same, so the pointer decides whether a drop is inside or outside.
+class DragOutTest : public DropTest {
+  protected:
+    // Rows: d, header, a, b, c, d.
+    void SetUp() override {
+        DropTest::SetUp();
+        showPlaylist({m_d, m_a, m_b, m_c, m_d});
+        m_tanda = makeTanda({2, 3, 4});
+        ASSERT_EQ(6, m_pModel->rowCount());
+    }
+
+    void select(const QList<int>& rows) {
+        m_pView->setCurrentIndex(m_pModel->index(rows.first(), 0));
+        m_pView->clearSelection();
+        for (const int row : rows) {
+            m_pView->selectionModel()->select(m_pModel->index(row, 0),
+                    QItemSelectionModel::Select | QItemSelectionModel::Rows);
+        }
+    }
+
+    // As a drag of these rows within the list.
+    void dragRows(const QList<int>& rows, const QPoint& point) {
+        select(rows);
+        m_pView->moveSelectedTracksFrom(m_pView.get(), point);
+    }
+
+    void press(Qt::Key key) {
+        QKeyEvent event(QEvent::KeyPress, key, Qt::AltModifier);
+        QApplication::sendEvent(m_pView.get(), &event);
+    }
+
+    bool isGrouped(const QUuid& id) const {
+        return m_pEditor->tandaState()->spanById(id) != nullptr;
+    }
+
+    QList<TrackId> selectedTracks() const {
+        QList<TrackId> trackIds;
+        const QModelIndexList rows = m_pView->selectionModel()->selectedRows();
+        for (const QModelIndex& index : rows) {
+            trackIds.append(m_pModel->getTrackId(index));
+        }
+        return trackIds;
+    }
+
+    QUuid m_tanda;
+};
+
+TEST_F(DragOutTest, TheFirstTrackAboveTheHeaderLeaves) {
+    dragRows({2}, upperHalf(1));
+    EXPECT_FALSE(isGrouped(m_tanda));
+    EXPECT_EQ(QVector<TrackId>({m_d, m_a, m_b, m_c, m_d}), tracks());
+    EXPECT_EQ(QList<TrackId>({m_a}), selectedTracks());
+}
+
+TEST_F(DragOutTest, TheLowerHalfOfThePreviousRowIsOutside) {
+    dragRows({2}, lowerHalf(0));
+    EXPECT_FALSE(isGrouped(m_tanda));
+    EXPECT_EQ(QVector<TrackId>({m_d, m_a, m_b, m_c, m_d}), tracks());
+}
+
+TEST_F(DragOutTest, TheLastTrackBelowTheTandaLeaves) {
+    dragRows({4}, upperHalf(5));
+    EXPECT_FALSE(isGrouped(m_tanda));
+    EXPECT_EQ(QVector<TrackId>({m_d, m_a, m_b, m_c, m_d}), tracks());
+    EXPECT_EQ(QList<TrackId>({m_c}), selectedTracks());
+}
+
+TEST_F(DragOutTest, TheEmptySpaceBelowTheListIsOutside) {
+    showPlaylist({m_a, m_b});
+    const QUuid tanda = makeTanda({1, 2});
+    dragRows({2}, belowTheLastRow());
+    EXPECT_FALSE(isGrouped(tanda));
+    EXPECT_EQ(QVector<TrackId>({m_a, m_b}), tracks());
+}
+
+TEST_F(DragOutTest, AnyTrackLeavesAtTheEdges) {
+    dragRows({3}, upperHalf(1));
+    EXPECT_FALSE(isGrouped(m_tanda));
+    EXPECT_EQ(QVector<TrackId>({m_d, m_b, m_a, m_c, m_d}), tracks());
+    EXPECT_EQ(QList<TrackId>({m_b}), selectedTracks());
+
+    const QUuid again = makeTanda({2, 3, 4});
+    dragRows({2, 3}, upperHalf(5));
+    EXPECT_FALSE(isGrouped(again));
+    EXPECT_EQ(QVector<TrackId>({m_d, m_c, m_b, m_a, m_d}), tracks());
+    EXPECT_EQ(QList<TrackId>({m_b, m_a}), selectedTracks());
+}
+
+TEST_F(DragOutTest, TracksStayInsideWithinTheTanda) {
+    dragRows({4}, lowerHalf(1));
+    EXPECT_TRUE(isGrouped(m_tanda));
+    EXPECT_EQ(QVector<TrackId>({m_d, m_c, m_a, m_b, m_d}), tracks());
+    dragRows({2}, lowerHalf(4));
+    EXPECT_TRUE(isGrouped(m_tanda));
+    EXPECT_EQ(QVector<TrackId>({m_d, m_a, m_b, m_c, m_d}), tracks());
+}
+
+TEST_F(DragOutTest, ADropOnItsOwnRowDoesNothing) {
+    for (const int row : {2, 3, 4}) {
+        dragRows({row}, upperHalf(row));
+        dragRows({row}, lowerHalf(row));
+    }
+    EXPECT_TRUE(isGrouped(m_tanda));
+    EXPECT_EQ(QVector<TrackId>({m_d, m_a, m_b, m_c, m_d}), tracks());
+}
+
+TEST_F(DragOutTest, ThePointerDecidesWhatIsInside) {
+    const QList<int> first{2};
+    EXPECT_FALSE(m_pView->dropStaysInTanda(first, lowerHalf(0)));
+    EXPECT_FALSE(m_pView->dropStaysInTanda(first, upperHalf(1)));
+    EXPECT_TRUE(m_pView->dropStaysInTanda(first, lowerHalf(1)));
+    EXPECT_TRUE(m_pView->dropStaysInTanda(first, upperHalf(3)));
+    EXPECT_TRUE(m_pView->dropStaysInTanda(first, lowerHalf(4)));
+    EXPECT_FALSE(m_pView->dropStaysInTanda(first, upperHalf(5)));
+    EXPECT_FALSE(m_pView->dropStaysInTanda(first, belowTheLastRow()));
+    EXPECT_FALSE(m_pView->dropStaysInTanda({5}, upperHalf(3))) << "not in a tanda";
+    EXPECT_FALSE(m_pView->dropStaysInTanda({2, 5}, upperHalf(3)));
+    // A drop that changes nothing has no line.
+    EXPECT_FALSE(m_pView->dropChanges(first, lowerHalf(1)));
+    EXPECT_TRUE(m_pView->dropChanges(first, upperHalf(1)));
+    EXPECT_FALSE(m_pView->dropChanges({4}, lowerHalf(4)));
+    EXPECT_TRUE(m_pView->dropChanges({4}, upperHalf(5)));
+}
+
+TEST_F(DragOutTest, TheLineForAnotherTrackIsAboveTheHeader) {
+    // It lands there, not between the header and the first track.
+    QMimeData mimeData;
+    setTrack(&mimeData, m_b);
+    enter(mimeData, lowerHalf(1));
+    move(mimeData, lowerHalf(1));
+    EXPECT_EQ(1, m_pView->dropLineRow());
+    move(mimeData, lowerHalf(2));
+    EXPECT_EQ(3, m_pView->dropLineRow());
+    move(mimeData, lowerHalf(1));
+    drop(mimeData, lowerHalf(1));
+    EXPECT_EQ(QVector<TrackId>({m_d, m_b, m_a, m_b, m_c, m_d}), tracks());
+    EXPECT_TRUE(isGrouped(m_tanda));
+}
+
+TEST_F(DragOutTest, OtherTandasStay) {
+    showPlaylist({m_a, m_b, m_c, m_d});
+    const QUuid first = makeTanda({1, 2});
+    const QUuid second = makeTanda({3, 4});
+    // Rows: header, a, b, header, c, d.
+    dragRows({2}, upperHalf(3));
+    EXPECT_FALSE(isGrouped(first));
+    EXPECT_TRUE(isGrouped(second));
+    // Rows: a, b, header, c, d. Not a track of the tanda.
+    dragRows({1}, upperHalf(2));
+    EXPECT_TRUE(isGrouped(second));
+    EXPECT_EQ(QVector<TrackId>({m_a, m_b, m_c, m_d}), tracks());
+}
+
+TEST_F(DragOutTest, ATandaOfOneTrackGoes) {
+    showPlaylist({m_a, m_b});
+    const QUuid tanda = makeTanda({1});
+    dragRows({1}, upperHalf(0));
+    EXPECT_FALSE(isGrouped(tanda));
+    EXPECT_EQ(QVector<TrackId>({m_a, m_b}), tracks());
+}
+
+TEST_F(DragOutTest, TheKeyboardTakesATrackOutAtTheTop) {
+    select({3});
+    press(Qt::Key_Up);
+    EXPECT_TRUE(isGrouped(m_tanda)) << "within the tanda";
+    EXPECT_EQ(QVector<TrackId>({m_d, m_b, m_a, m_c, m_d}), tracks());
+    select({2});
+    press(Qt::Key_Up);
+    EXPECT_FALSE(isGrouped(m_tanda));
+    EXPECT_EQ(QVector<TrackId>({m_d, m_b, m_a, m_c, m_d}), tracks());
+    EXPECT_EQ(QList<TrackId>({m_b}), selectedTracks());
+    // The next press moves it on.
+    press(Qt::Key_Up);
+    EXPECT_EQ(QVector<TrackId>({m_b, m_d, m_a, m_c, m_d}), tracks());
+}
+
+TEST_F(DragOutTest, TheKeyboardTakesATrackOutAtTheBottom) {
+    select({4});
+    press(Qt::Key_Down);
+    EXPECT_FALSE(isGrouped(m_tanda));
+    EXPECT_EQ(QVector<TrackId>({m_d, m_a, m_b, m_c, m_d}), tracks()) << "as at the top";
+    EXPECT_EQ(QList<TrackId>({m_c}), selectedTracks());
+    press(Qt::Key_Down);
+    EXPECT_EQ(QVector<TrackId>({m_d, m_a, m_b, m_d, m_c}), tracks());
+
+    // Also when nothing follows.
+    showPlaylist({m_a, m_b});
+    const QUuid tanda = makeTanda({1, 2});
+    select({2});
+    press(Qt::Key_Down);
+    EXPECT_FALSE(isGrouped(tanda));
+    EXPECT_EQ(QVector<TrackId>({m_a, m_b}), tracks());
+}
+
+TEST_F(DragOutTest, NothingLeavesInALockedPlaylist) {
+    ASSERT_TRUE(dao().setPlaylistLocked(m_playlistId, true));
+    select({2});
+    press(Qt::Key_Up);
+    EXPECT_TRUE(isGrouped(m_tanda));
+}
